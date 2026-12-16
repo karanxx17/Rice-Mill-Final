@@ -110,6 +110,7 @@ function OrderHistory({ party }) {
 }
 
 export default function PartyOrdersPanel() {
+  const [command, setCommand] = useState(false);
   const [type, setType] = useState("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -243,6 +244,7 @@ export default function PartyOrdersPanel() {
       </div>
 
       <div className="po-actions">
+        <button type="button" className="dt-btn" onClick={() => setCommand(v => !v)} aria-pressed={command}>{command ? "Party Summary" : "Switch View · PO / SO"}</button>
         <button type="button" className="sf-submit" onClick={load} disabled={loading}>
           {loading ? "Loading…" : "Show"}
         </button>
@@ -270,7 +272,8 @@ export default function PartyOrdersPanel() {
         </div>
       )}
 
-      {data && parties.length > 0 && (
+      {command && data && <CommandView parties={parties} type={data.filters?.type || "all"} />}
+      {!command && data && parties.length > 0 && (
         <div className="po-tools">
           <span>{parties.length} part{parties.length === 1 ? "y" : "ies"}</span>
           <span>
@@ -280,7 +283,7 @@ export default function PartyOrdersPanel() {
         </div>
       )}
 
-      <div className="po-wrap">
+      {!command && <div className="po-wrap">
         {!data && loading && <div className="po-empty">Loading…</div>}
         {data && parties.length === 0 && <div className="po-empty">No orders found for these filters.</div>}
         {data && parties.length > 0 && (
@@ -315,6 +318,7 @@ export default function PartyOrdersPanel() {
         )}
       </div>
 
+      }
       <div className="po-note">
         Quantities are in Qtl. Ordered / Received-Loaded count approved, non-cancelled orders; Pending is what is left on orders
         that are in progress or not started. Orders awaiting approval, rejected or cancelled are listed but not counted in the
@@ -371,4 +375,33 @@ function FragmentRows({ party: p, isOpen, onToggle }) {
       )}
     </>
   );
+}
+
+function CommandView({ parties, type }) {
+  const [search, setSearch] = useState("");
+  const orders = parties.flatMap(p => p.orders || []);
+  return <section className="po-command">
+    <div className="po-command-search"><label htmlFor="po-command-query">Search orders, parties or materials</label><input id="po-command-query" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search…" /><button type="button" className="dt-btn" onClick={() => setSearch("")}>Reset</button></div>
+    <p className="po-note">All quantities in Qtl. Comp = received / loaded; Pend = outstanding planned gate quantity; Prov = target minus completed and planned; Act = target minus completed (signed variance, not open balance). Closed and inactive orders have no planned or provisional quantity.</p>
+    <div className="po-command-grid">
+      {type !== "so" && <CommandPanel kind="po" orders={orders} search={search} />}
+      {type !== "po" && <CommandPanel kind="so" orders={orders} search={search} />}
+    </div>
+  </section>;
+}
+function CommandPanel({ kind, orders, search }) {
+  const [material, setMaterial] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const needle = search.trim().toLowerCase();
+  const rows = orders.filter(o => o.kind === kind).flatMap(o => {
+    const common = { party: o.party_name, order: o.order_no, status: o.status_label, key: `${kind}-${o.id}` };
+    const matches = (...values) => values.some(v => String(v ?? "").toLowerCase().includes(needle));
+    if (material) return (o.lines || []).filter(l => matches(o.order_no, o.party_name, l.material)).map((l, i) => ({ ...common, key: `${common.key}-${i}-${l.material_id}`, label: l.material, target: l.ordered, done: l.done, pending: l.command_pending, provisional: l.command_provisional, actual: l.command_actual }));
+    return matches(o.order_no, o.party_name, ...(o.materials || [])) ? [{ ...common, label: o.order_no, target: o.ordered_qty, done: o.done_qty, pending: o.command_pending, provisional: o.command_provisional, actual: o.command_actual }] : [];
+  });
+  const fmt = n => n == null ? "—" : qtl(n);
+  return <section className={`po-command-panel ${kind}`}>
+    <header><strong>{kind === "po" ? "Purchase Orders (PO)" : "Sales Orders (SO)"}</strong><button type="button" onClick={() => setMaterial(v => !v)}>Switch View</button><button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>{collapsed ? "Expand" : "Collapse"}</button></header>
+    {!collapsed && <><div className="po-command-meta">{material ? "Material-wise" : "Order-wise"} · {rows.length} entries</div><div className="po-command-scroll"><table><thead><tr>{[material ? "Item" : "Order", "Party", "Target", "Comp", "Pend", "Prov", "Act"].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map(r => <tr key={r.key}><td>{r.label}<small>{material ? r.order + " · " : ""}{r.status}</small></td><td>{r.party}</td>{["target","done","pending","provisional","actual"].map(k => <td key={k} className={k}>{fmt(r[k])}</td>)}</tr>)}{!rows.length && <tr><td colSpan={7}>No matching orders.</td></tr>}</tbody></table></div></>}
+  </section>;
 }

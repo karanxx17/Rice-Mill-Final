@@ -157,8 +157,6 @@ module.exports = {
       }
 
       await entry.update({
-        // Location is no longer edited from the page, but an API caller that
-        // still sends it keeps working exactly as before.
         advisory_location_note: advisory_location_note ?? entry.advisory_location_note,
         advisory_position_note: cleanOrKeep(advisory_position_note, entry.advisory_position_note),
         advisory_date: cleanOrKeep(advisory_date, entry.advisory_date),

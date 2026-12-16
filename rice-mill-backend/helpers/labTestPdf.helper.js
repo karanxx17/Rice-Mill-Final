@@ -68,6 +68,7 @@ const drawLabTestReport = (doc, d) => {
   // Optional extra parameters — only the ones that were actually entered, four to a row.
   const extra = (d.extra_params || []).filter((p) => pct(p.value) !== null);
   for (let i = 0; i < extra.length; i += 4) {
+    y = ensure(y, 54);
     y = drawStats(
       doc,
       y,
@@ -75,6 +76,7 @@ const drawLabTestReport = (doc, d) => {
       42
     );
   }
+  y = ensure(y, 48);
   y = drawKv(doc, y, [
     [{ l: "Colour", v: d.color }, { l: "Smell", v: d.smell }],
     [{ l: "Variety Detected", v: d.variety }, { l: "Grain Size", v: d.grain_size }],
@@ -95,6 +97,7 @@ const drawLabTestReport = (doc, d) => {
   y += 4;
 
   // ---- verdict
+  y = ensure(y, 100);
   y = drawSection(doc, y, "Verdict", v.color);
   const vh = d.negotiation ? 66 : 52;
   doc.save().roundedRect(L, y, W, vh, 4).fill(v.tint).restore();

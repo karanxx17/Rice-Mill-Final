@@ -19,6 +19,31 @@ const { Role, Permission, RolePermission, User } = require("../models/index");
 // themselves enforce this until migrated to requirePermission(...) too —
 // do that deliberately, one route at a time, once you're ready.
 
+// Grants a set of permissions to a role or a user.
+//
+// Removing a grant only soft-deletes its row (is_deleted = true), but the
+// table has a unique index on (owner, permission) that still covers that row.
+// So ticking a page that was un-ticked earlier must bring the old row back
+// instead of inserting a duplicate (which the database rejects with a bare
+// "Validation error"). Only permissions with no row at all get a new one.
+const grantPermissions = async (GrantModel, ownerField, ownerId, permissionIds, actorId) => {
+  if (!permissionIds.length) return;
+  const rows = await GrantModel.findAll({
+    where: { [ownerField]: ownerId, permission_id: { [Op.in]: permissionIds } },
+  });
+  const byPermission = new Map(rows.map((r) => [Number(r.permission_id), r]));
+  const toCreate = [];
+  for (const pid of permissionIds) {
+    const row = byPermission.get(Number(pid));
+    if (!row) {
+      toCreate.push({ [ownerField]: ownerId, permission_id: pid, created_by: actorId });
+    } else if (row.is_deleted) {
+      await row.update({ is_deleted: false, updated_by: actorId });
+    }
+  }
+  if (toCreate.length > 0) await GrantModel.bulkCreate(toCreate);
+};
+
 module.exports = {
   // ---------------- Permissions catalog ----------------
 
@@ -205,11 +230,7 @@ module.exports = {
       await Promise.all(
         toRemove.map((rp) => rp.update({ is_deleted: true, updated_by: req.user ? req.user.id : null }))
       );
-      if (toAdd.length > 0) {
-        await RolePermission.bulkCreate(
-          toAdd.map((pid) => ({ role_id: role.id, permission_id: pid, created_by: req.user ? req.user.id : null }))
-        );
-      }
+      await grantPermissions(RolePermission, "role_id", role.id, toAdd, req.user ? req.user.id : null);
 
       res.status(200).json({ success: true, msg: `Permissions updated for "${role.role_name}"` });
     } catch (err) {
@@ -302,11 +323,7 @@ module.exports = {
       await Promise.all(
         toRemove.map((up) => up.update({ is_deleted: true, updated_by: req.user ? req.user.id : null }))
       );
-      if (toAdd.length > 0) {
-        await UserPermission.bulkCreate(
-          toAdd.map((pid) => ({ user_id: user.id, permission_id: pid, created_by: req.user ? req.user.id : null }))
-        );
-      }
+      await grantPermissions(UserPermission, "user_id", user.id, toAdd, req.user ? req.user.id : null);
 
       res.status(200).json({ success: true, msg: `Permissions updated for "${user.username}"` });
     } catch (err) {

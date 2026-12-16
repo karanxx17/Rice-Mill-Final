@@ -186,6 +186,7 @@ create: async (req, res, next) => {
     // gate entry has moved past 'waiting_loading' (i.e. everything on the
     // Sales Order is fully loaded and it's ready for its second weighment).
 
+    t = await sequelize.transaction();
     // Validate each material quantity
     const validatedMaterials = [];
     let totalLoadedQty = 0;
@@ -266,7 +267,7 @@ create: async (req, res, next) => {
       
       // Get the sales order
       const so = await SalesOrder.findOne({ 
-        where: { id: so_id, is_deleted: false } 
+        where: { id: so_id, is_deleted: false }, transaction: t, lock: t.LOCK.UPDATE
       });
       
       if (!so) throw createError(400, `Sales Order ${so_id} not found`);
@@ -335,8 +336,6 @@ create: async (req, res, next) => {
     // is taken from, the sales order, the gate entry): do it as ONE unit so a
     // failure part-way can never leave stock deducted without a loading, or the
     // other way round.
-    t = await sequelize.transaction();
-
     // Take the loaded quantity out of each line's warehouse (oldest stock first).
     const stockedItems = await stock.deductItems({
       items: validatedMaterials.map((m) => ({
@@ -486,7 +485,7 @@ create: async (req, res, next) => {
 
         const so = await SalesOrder.findOne({
           where: { id: loading.so_id, is_deleted: false },
-          transaction: t,
+          transaction: t, lock: t.LOCK.UPDATE,
         });
         if (!so) throw createError(404, "Linked Sales Order not found");
 
@@ -585,7 +584,7 @@ create: async (req, res, next) => {
         await so.update(
           {
             dispatched_qty: totalDispatchedQty,
-            so_status: isFullyLoaded ? "dispatched" : "allocated",
+            so_status: ["closed", "cancelled"].includes(so.so_status) ? so.so_status : (isFullyLoaded ? "dispatched" : "allocated"),
             items: soItems,
             updated_by: req.user ? req.user.id : null,
           },

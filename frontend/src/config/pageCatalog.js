@@ -9,6 +9,8 @@
 // or it can never be granted/hidden — and add it to CustomRoleDashboard's
 // TAB_CATALOG if a custom role should be able to reach it.
 export const PAGE_CATALOG = [
+  { module: "stock_adjustment", page: "submit", label: "Stock Adjustment", group: "Warehouse" },
+  { module: "stock_adjustment", page: "verify", label: "Stock Verification", group: "Warehouse" },
   // ---- Warehouse dashboard ----
   { module: "warehouse", page: "unloading", label: "Unloading", group: "Warehouse" },
   { module: "warehouse", page: "lots", label: "Lots", group: "Warehouse" },

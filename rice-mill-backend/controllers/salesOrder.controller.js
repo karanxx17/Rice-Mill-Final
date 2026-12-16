@@ -1,7 +1,7 @@
 const createError = require("http-errors");
 const { Op } = require("sequelize");
 const sequelize = require("../config/db");
-const { SalesOrder, Customer, MaterialMaster, GateEntry, GateEntrySalesOrder } = require("../models/index");
+const { SalesOrder, Customer, MaterialMaster, GateEntry, GateEntrySalesOrder, Loading } = require("../models/index");
 const { generateSoNo } = require("../helpers/helperFunction");
 
 // Order booking, allocation (Module 18)
@@ -135,6 +135,27 @@ const enrichSoRows = async (rows) => {
   });
 };
 
+// Read-only availability, using the same reservation rules as gate attachment.
+async function addGateAvailability(orders) {
+  const ids = orders.map(o => o.id);
+  if (!ids.length) return orders;
+  const gates = await GateEntry.findAll({where:{is_deleted:false,entry_type:'sales',gate_status:{[Op.ne]:'exited'}},attributes:['id']});
+  const gateIds = gates.map(g=>g.id);
+  const assigned = new Map(), loaded = new Map(), reserved = new Map();
+  if (gateIds.length) {
+    const where={so_id:{[Op.in]:ids},gate_entry_id:{[Op.in]:gateIds},is_deleted:false};
+    const assignments=await GateEntrySalesOrder.findAll({where,attributes:['so_id','material_id','gate_entry_id','qty']});
+    const loadings=await Loading.findAll({where,attributes:['so_id','gate_entry_id','items']});
+    for(const a of assignments){const k=`${a.so_id}:${a.material_id}:${a.gate_entry_id}`;assigned.set(k,(assigned.get(k)||0)+Number(a.qty||0));}
+    for(const l of loadings) for(const item of parseItemsField(l.items)) {
+      if(Number(item.so_id||l.so_id)!==Number(l.so_id)) continue;
+      const k=`${l.so_id}:${item.material_id}:${l.gate_entry_id}`;loaded.set(k,(loaded.get(k)||0)+Number(item.qty||0));
+    }
+    for(const [k,q] of assigned){const key=k.split(':').slice(0,2).join(':');reserved.set(key,(reserved.get(key)||0)+Math.max(0,q-(loaded.get(k)||0)));}
+  }
+  return orders.map(o=>({...o,items:o.items.map(i=>{const remaining=Math.max(0,i.qty-i.dispatched_qty);const r=reserved.get(`${o.id}:${i.material_id}`)||0;return {...i,remaining_qty:remaining,reserved_qty:r,available_qty:Math.max(0,remaining-r)};})}));
+}
+
 module.exports = {
  
  getAllGrouped: async (req, res, next) => {
@@ -177,7 +198,7 @@ module.exports = {
       ],
     });
 
-    const result = await enrichSoRows(rows);
+    const result = req.query.gate_availability === "1" ? await addGateAvailability(await enrichSoRows(rows)) : await enrichSoRows(rows);
 
     res.status(200).json({
       success: true,
@@ -941,12 +962,14 @@ bulkCreate: async (req, res, next) => {
   // Keeps the order's own status in step, so a closed / cancelled order lands
   // in the Closed / Cancelled tab. Loaded quantities are never touched.
   setStatus: async (req, res, next) => {
+    let t;
     try {
       const { status, material_id } = req.body || {};
       if (!["closed", "cancelled"].includes(status)) {
         throw createError(400, "status must be 'closed' or 'cancelled'");
       }
-      const so = await SalesOrder.findOne({ where: { so_no: req.params.so_no, is_deleted: false } });
+      t = await sequelize.transaction();
+      const so = await SalesOrder.findOne({ where: { so_no: req.params.so_no, is_deleted: false }, transaction: t, lock: t.LOCK.UPDATE });
       if (!so) throw createError(404, "Sales order not found");
       if (LINE_TERMINAL.includes(so.so_status)) {
         throw createError(400, `Sales Order ${so.so_no} is already ${so.so_status}`);
@@ -973,16 +996,14 @@ bulkCreate: async (req, res, next) => {
         items[idx].so_status = status;
         msg = `${so.so_no} — material line ${status}`;
       } else if (status === "closed") {
-        // ---- whole SO: close (only once everything is completed) ----
-        const open = items.filter((it) => !LINE_TERMINAL.includes(lineStatusOf(it, orderStatus)));
-        if (!open.length || open.some((it) => lineStatusOf(it, orderStatus) !== "dispatched")) {
-          throw createError(400, "Every material must be completed before the Sales Order can be closed — cancel it instead if it won't be finished");
-        }
+        // Close the outstanding balance without changing loaded quantities.
         items.forEach((it) => {
           if (!LINE_TERMINAL.includes(lineStatusOf(it, orderStatus))) it.so_status = "closed";
         });
         nextOrderStatus = "closed";
         msg = `${so.so_no} closed`;
+        const trucks = await countActiveTrucks(so.id);
+        if (trucks > 0) warning = `${trucks} truck(s) are still at the gate against this order; no further loading is allowed.`;
       } else {
         // ---- whole SO: cancel, at any stage ----
         items.forEach((it) => {
@@ -999,12 +1020,14 @@ bulkCreate: async (req, res, next) => {
       // A line action can finish the order: every line closed / cancelled.
       nextOrderStatus = orderStatusOf(nextOrderStatus, items.map((it) => lineStatusOf(it, nextOrderStatus)));
 
-      await so.update({ items, so_status: nextOrderStatus, updated_by: req.user ? req.user.id : null });
+      await so.update({ items, so_status: nextOrderStatus, updated_by: req.user ? req.user.id : null }, { transaction: t });
+      await t.commit();
 
       const fresh = await SalesOrder.findByPk(so.id, { include: detailIncludes });
       const [enriched] = await enrichSoRows([fresh]);
       res.status(200).json({ success: true, msg, warning, data: enriched });
     } catch (err) {
+      if (t && !t.finished) await t.rollback();
       next(err);
     }
   },

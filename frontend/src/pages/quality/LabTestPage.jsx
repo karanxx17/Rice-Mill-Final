@@ -58,7 +58,13 @@ const parseCustomParams = (value) => {
   return Array.isArray(list) ? list.map((p) => ({ name: p?.name ?? "", value: p?.value ?? "" })) : [];
 };
 
+const OPTIONAL_READINGS = ["Green %", "Chalky %", "Choba %", "CB - Combined Broken %"];
+const readingKey = (name) => String(name || "").trim().toLowerCase();
+const isOptionalReading = (name) => OPTIONAL_READINGS.some((label) => readingKey(label) === readingKey(name));
+const emptyReadings = () => Object.fromEntries(OPTIONAL_READINGS.map((label) => [label, ""]));
+
 const emptyForm = {
+  optional_readings: emptyReadings(),
   sampling_id: "",
   material_ids: [],
   moisture_pct: "",
@@ -253,7 +259,7 @@ export default function LabTestPage() {
         broken_pct: numOrNull(form.broken_pct),
         fm_pct: numOrNull(form.fm_pct),
         ...Object.fromEntries(EXTRA_PARAM_FIELDS.map((f) => [f.name, numOrNull(form[f.name])])),
-        custom_params: form.custom_params
+        custom_params: [...form.custom_params, ...OPTIONAL_READINGS.filter((name) => String(form.optional_readings[name] ?? "").trim() !== "").map((name) => ({ name, value: form.optional_readings[name] }))]
           .map((p) => ({ name: String(p.name || "").trim(), value: String(p.value ?? "").trim() }))
           .filter((p) => p.name),
         color: form.color || null,
@@ -295,7 +301,8 @@ export default function LabTestPage() {
       broken_pct: row.broken_pct ?? "",
       fm_pct: row.fm_pct ?? "",
       ...Object.fromEntries(EXTRA_PARAM_FIELDS.map((f) => [f.name, row[f.name] ?? ""])),
-      custom_params: parseCustomParams(row.custom_params),
+      optional_readings: Object.fromEntries(OPTIONAL_READINGS.map((name) => [name, parseCustomParams(row.custom_params).find((p) => readingKey(p.name) === readingKey(name))?.value ?? ""])),
+      custom_params: parseCustomParams(row.custom_params).filter((p) => !isOptionalReading(p.name)),
       color: row.color || "",
       smell: row.smell || "",
       variety_detected: row.variety_detected || "",
@@ -884,6 +891,14 @@ export default function LabTestPage() {
               />
             </div>
 
+            {OPTIONAL_READINGS.map((name) => (
+              <div style={styles.formGroup} key={name}>
+                <label style={styles.formLabel}>{name} (optional)</label>
+                <input type="number" step="any" className="form-input" style={styles.formInput}
+                  value={form.optional_readings[name] ?? ""}
+                  onChange={(e) => setForm((prev) => ({ ...prev, optional_readings: { ...prev.optional_readings, [name]: e.target.value } }))} />
+              </div>
+            ))}
             {EXTRA_PARAM_FIELDS.map((f) => (
               <div style={styles.formGroup} key={f.name}>
                 <label style={styles.formLabel}>{f.label}</label>

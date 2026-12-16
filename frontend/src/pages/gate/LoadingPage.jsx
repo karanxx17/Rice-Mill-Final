@@ -1,3 +1,4 @@
+import "./OperationalForms.css";
 import { useState, useEffect } from "react";
 import {
   getLoadingsApi,
@@ -549,7 +550,7 @@ export default function LoadingPage() {
       {error && <div className="dt-error">{error}</div>}
       {info && <div className="dt-success">{info}</div>}
 
-      <form className="sf-form" onSubmit={handleSubmit}>
+      <form className="sf-form rm-operational-form rm-loading-form" onSubmit={handleSubmit}>
         <EntitySelect
           entity="gate_entry"
           label="Gate Entry"
@@ -580,7 +581,7 @@ export default function LoadingPage() {
             </div>
             
             {/* Materials Selection */}
-            <div className="sf-field">
+            <div className="sf-field rm-full-row">
               <label>{editingId ? "Edit Materials in This Load" : "Materials to Load"}</label>
               <div
                 style={{

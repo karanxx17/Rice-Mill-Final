@@ -155,7 +155,16 @@ module.exports = {
           if (!vendor) throw createError(400, "Invalid owner_vendor_id");
         }
 
-        const updates = { vehicle_no, type: vehicle_type, capacity, owner_vendor_id, plant_id };
+        // The form sends "" when the optional Owner Vendor / plant is left blank (or cleared).
+        // MySQL rejects "" for an integer column ("Incorrect integer value"), so store NULL instead.
+        const blankToNull = (v) => (v === "" ? null : v);
+        const updates = {
+          vehicle_no,
+          type: vehicle_type,
+          capacity,
+          owner_vendor_id: blankToNull(owner_vendor_id),
+          plant_id: blankToNull(plant_id),
+        };
         Object.keys(updates).forEach((key) => updates[key] === undefined && delete updates[key]);
         updates.updated_by = req.user ? req.user.id : null;
 
@@ -175,7 +184,7 @@ module.exports = {
         if (dup) throw createError(409, "Another driver already uses this mobile or license_no");
       }
 
-      const updates = { name, mobile, license_no, photo_url, plant_id };
+      const updates = { name, mobile, license_no, photo_url, plant_id: plant_id === "" ? null : plant_id };
       Object.keys(updates).forEach((key) => updates[key] === undefined && delete updates[key]);
       updates.updated_by = req.user ? req.user.id : null;
 

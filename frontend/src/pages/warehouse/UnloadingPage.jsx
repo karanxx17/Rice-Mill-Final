@@ -1,3 +1,4 @@
+import "../gate/OperationalForms.css";
 import { useState, useEffect } from "react";
 import {
   getLotsApi,
@@ -436,7 +437,7 @@ export default function UnloadingPage() {
       {!isUnloadingFormOpen && (
         <>
           <h3 style={{ marginTop: 0 }}>Start Unloading</h3>
-          <form className="sf-form" onSubmit={handleStartSubmit}>
+          <form className="sf-form rm-operational-form rm-unloading-form" onSubmit={handleStartSubmit}>
             <EntitySelect
               entity="gate_entry"
               label="Gate Entry"
@@ -457,15 +458,15 @@ export default function UnloadingPage() {
             />
 
             {startFormState.warehouse_id && (
-              <div
+              <div className="rm-full-row"
                 style={{
                   padding: "10px 12px",
                   background: "#fffcf5",
                   border: "1px solid #e8e0cc",
                   borderRadius: 6,
                   fontSize: 13,
-                  marginTop: -4,
-                  marginBottom: 8,
+                  marginTop: 0,
+                  marginBottom: 0,
                 }}
               >
                 {loadingWarehouseSummary && <div style={{ color: "#5b6660" }}>Loading warehouse details…</div>}

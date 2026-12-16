@@ -1,3 +1,5 @@
+import { getMyPermissionsApi as getStockPermissions } from "../../api/api";
+import StockAdjustmentTab from "./StockAdjustmentTab";
 import { useState, useEffect, useMemo } from "react";
 import {
   getWarehouseSettingsApi,
@@ -489,6 +491,9 @@ export default function WarehousePage() {
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState("");
   const [showStock, setShowStock] = useState(false);
+  const [showAdjustment, setShowAdjustment] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
+  useEffect(()=>{getStockPermissions().then(r=>{const d=r.data.data??r.data;setCanAdjust(String(d.role_name).toLowerCase()==="admin"||(d.permissions||[]).some(p=>p.code==="stock_adjustment.submit"));}).catch(()=>setCanAdjust(false));},[]);
 
   const lookups = {
     warehouse: useEntityLookup("warehouse"),
@@ -566,20 +571,21 @@ export default function WarehousePage() {
 
       <div className="section-tabs">
         <button
-          className={`section-tab ${!showStock ? "active" : ""}`}
-          onClick={() => setShowStock(false)}
+          className={`section-tab ${!showStock && !showAdjustment ? "active" : ""}`}
+          onClick={() => { setShowAdjustment(false); setShowStock(false); }}
         >
           Warehouses
         </button>
         <button
-          className={`section-tab ${showStock ? "active" : ""}`}
-          onClick={() => setShowStock(true)}
+          className={`section-tab ${showStock && !showAdjustment ? "active" : ""}`}
+          onClick={() => { setShowAdjustment(false); setShowStock(true); }}
         >
           Stock
         </button>
+        {canAdjust && <button className={`section-tab ${showAdjustment ? "active" : ""}`} onClick={() => setShowAdjustment(true)}>Stock Adjustment</button>}
       </div>
 
-      {showStock ? (
+      {showAdjustment ? <StockAdjustmentTab /> : showStock ? (
         <StockTab />
       ) : (
         <>

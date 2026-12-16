@@ -2,14 +2,25 @@
    TEAL THEME — "Cream Canvas" (Layout 1)
    White + cream + teal green, black only for emphasis.
 
-   Everything here is scoped to `.theme-teal`, which a role dashboard opts
-   into with `<DashboardLayout theme="teal">` (Admin, Purchase and Sales so
-   far). Roles that don't pass it keep their current look. Colours only: no
-   behaviour, no markup logic. To retune the palette, change the variables
-   just below.
+   Everything here is scoped to `.theme-teal`, which DashboardLayout puts on
+   every role's shell by default (pass `theme={null}` to opt a dashboard out).
+   Colours and layout only: no behaviour, no markup logic. To retune the
+   palette, change the variables just below.
    ===================================================================== */
 
 @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
+
+/* The browser's default 8px page margin showed up as a pale frame around the
+   whole dashboard (top, right and bottom). Remove it, and paint the page cream so
+   nothing white can peek out at the edges. */
+html,
+body {
+  margin: 0;
+}
+
+body:has(.theme-teal) {
+  background: #f7f1e3;
+}
 
 .theme-teal {
   --rm-teal: #0f766e;
@@ -1028,4 +1039,11 @@
 .theme-teal.dash-wrapper .po-pill.info {
   background: #e3f1ee;
   color: #0b5f58;
+}
+
+/* checkboxes / radio buttons (e.g. the page-permission picker) use the theme colour */
+
+.theme-teal input[type="checkbox"],
+.theme-teal input[type="radio"] {
+  accent-color: var(--rm-teal);
 }

@@ -24,6 +24,8 @@ const compositeReportRoutes = require("./routes/compositeReport.routes");
 const negotiationRoutes    = require("./routes/negotiation.routes");
 const weighbridgeRoutes    = require("./routes/weighbridge.routes");
 const loadingRoutes        = require("./routes/loading.routes");
+const activityLogs = require("./routes/activityLogs.routes");
+const stockAdjustmentRoutes = require("./routes/stockAdjustment.routes");
 const warehouseRoutes      = require("./routes/warehouse.routes");
 const lotRoutes            = require("./routes/lot.routes");
 const inventoryRoutes      = require("./routes/inventory.routes");
@@ -64,6 +66,8 @@ app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 // ── Routes ────────────────────────────────────────────────────────────────
+app.use(activityLogs.capture);
+app.use("/api/activity-logs", activityLogs.router);
 app.use("/api/auth",             authRoutes);
 app.use("/api/users",            userRoutes);
 app.use("/api/master-settings",  masterSettingsRoutes);
@@ -80,6 +84,7 @@ app.use("/api/composite-reports", compositeReportRoutes);
 app.use("/api/negotiations",     negotiationRoutes);
 app.use("/api/weight-slips",    weighbridgeRoutes);
 app.use("/api/loading",         loadingRoutes);
+app.use("/api/stock-adjustments", stockAdjustmentRoutes);
 app.use("/api/warehouse",        warehouseRoutes);
 app.use("/api/lots",             lotRoutes);
 app.use("/api/inventory",        inventoryRoutes);
@@ -335,6 +340,11 @@ sequelize.authenticate()
       console.warn("ℹ️ Composite Report permission setup skipped:", permErr.message);
     }
 
+    await activityLogs.Log.sync();
+    const { Permission } = require("./models/index");
+    for (const action of ["submit", "verify"]) {
+      await Permission.findOrCreate({where:{code:`stock_adjustment.${action}`},defaults:{module:"stock_adjustment",action,code:`stock_adjustment.${action}`}});
+    }
     scheduleAgingJob();
     app.listen(PORT, "0.0.0.0", () => console.log(`🚀 Rice Mill ERP running on port ${PORT}`));
   })

@@ -1,3 +1,5 @@
+import ActivityLogsPage from "../admin/ActivityLogsPage";
+import StockAdjustmentTab from "../warehouse/StockAdjustmentTab";
 import { useState } from "react";
 import DashboardLayout from "./DashboardLayout";
 import AdminAnalyticsPage from "../admin/AdminAnalyticsPage";
@@ -34,6 +36,8 @@ const ALL_TABS = [
   { key: "roles", label: "Roles & Permissions", code: permissionCode("admin", "roles") },
   { key: "gateEntry", label: "Gate Entry", code: permissionCode("admin", "gate_entry") },
   { key: "advisoryTrucks", label: "Advisory Trucks", code: permissionCode("admin", "advisory_trucks") },
+  { key: "logs", label: "Logs" },
+  { key: "stockVerification", label: "Stock Verification" },
   { key: "paymentSettlement", label: "Payment Settlement", code: permissionCode("admin", "payment_settlement") },
 ];
 
@@ -57,6 +61,8 @@ export default function AdminDashboard() {
       {tab === "roles" && <RolesPage />}
       {tab === "gateEntry" && <GateEntryAdminPage />}
       {tab === "advisoryTrucks" && <AdvisoryTrucksPage />}
+      {tab === "logs" && <ActivityLogsPage />}
+      {tab === "stockVerification" && <StockAdjustmentTab reviewOnly />}
       {tab === "paymentSettlement" && <PaymentSettlementPage />}
     </DashboardLayout>
   );

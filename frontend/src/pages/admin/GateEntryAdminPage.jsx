@@ -3,6 +3,7 @@ import {
   getGateEntriesApi,
   attachGateEntryDetailsApi,
   getPurchaseOrderByIdApi,
+  getSalesOrdersGroupedApi,
   getGateMiscItemsApi,
 } from "../../api/api";
 import DataTable from "../../components/DataTable";
@@ -10,6 +11,7 @@ import EntitySelect from "../../components/EntitySelect";
 import ModuleGuide from "../../components/ModuleGuide";
 import { useEntityLookup } from "../../hooks/useEntityLookup";
 import "../gate/GateEntry.css";
+import "../gate/OperationalForms.css";
 
 // This is the other half of the split Gate Entry flow: the Gate only
 // captures Vehicle + Driver + Driver Photo and prints a token (see
@@ -21,6 +23,10 @@ import "../gate/GateEntry.css";
 // (gate_status "waiting_token"); the Gate's Check-in is what then routes the
 // truck into its next queue (Sampling for Purchase, Weighment for Empty/Misc &
 // Sales) — everything downstream from there is untouched.
+
+const terminalSOStatuses = new Set(["closed", "cancelled", "canceled", "dispatched", "completed", "rejected"]);
+const eligibleSalesLine = (item) => !terminalSOStatuses.has(item.line_status || item.so_status) && Number(item.available_qty || 0) > 0;
+const eligibleSalesOrder = (so) => so.approval_status === "approved" && !terminalSOStatuses.has(so.order_status || so.so_status) && !terminalSOStatuses.has(so.so_status) && Array.isArray(so.items) && so.items.some(eligibleSalesLine);
 
 const emptyAttachForm = {
   entry_type: "purchase",
@@ -77,7 +83,27 @@ export default function GateEntryAdminPage() {
   const vehicles = useEntityLookup("vehicle");
   const drivers = useEntityLookup("driver");
   const purchaseOrders = useEntityLookup("purchase_order");
-  const salesOrderGroups = useEntityLookup("sales_order_grouped");
+  const pendingPurchaseOrders = purchaseOrders.rows.filter((po) =>
+    po.approval_status === "approved" &&
+    Array.isArray(po.items) &&
+    po.items.some((item) => Number(item.qty || 0) > Number(item.received_qty || 0))
+  );
+  const pendingVendorIds = new Set(pendingPurchaseOrders.map((po) => String(po.vendor_id)));
+  const pendingPOIds = new Set(pendingPurchaseOrders
+    .filter((po) => String(po.vendor_id) === String(form.vendor_id))
+    .map((po) => String(po.id)));
+  const [availabilityRows, setAvailabilityRows] = useState([]);
+  const [availabilityLoading, setAvailabilityLoading] = useState(true);
+  const refreshAvailability = async () => {
+    setAvailabilityLoading(true);
+    try { const res = await getSalesOrdersGroupedApi({gate_availability: "1"}); setAvailabilityRows(res.data.data ?? res.data); }
+    catch { setAvailabilityRows([]); setError("Unable to load Sales Order availability. Please refresh."); }
+    finally { setAvailabilityLoading(false); }
+  };
+  useEffect(() => { refreshAvailability(); }, []);
+  const salesOrderGroups = {rows:availabilityRows,loading:availabilityLoading,refetch:refreshAvailability};
+  const pendingCustomerIds = new Set(salesOrderGroups.rows.filter(eligibleSalesOrder).map(so=>String(so.customer_id)));
+  const handleCustomerChange = (id) => { setForm(prev=>({...prev,customer_id:id,expected_qty:""})); setSelectedSOs([]); setSelectedSalesMaterials({}); setError(""); };
 
   const load = (status = statusFilter) => {
     setLoading(true);
@@ -116,6 +142,9 @@ export default function GateEntryAdminPage() {
   // SELECT A PENDING TOKEN
   // ============================================================
   const handlePickGateEntry = (id) => {
+    if (fetchingPODetails || submitting) return;
+    purchaseOrders.refetch();
+    salesOrderGroups.refetch();
     setSelectedGateEntryId(id);
     const row =
       pendingEntries.find((r) => String(r.id) === String(id)) ||
@@ -133,6 +162,7 @@ export default function GateEntryAdminPage() {
   };
 
   const handleEntryTypeChange = (e) => {
+    if (fetchingPODetails || submitting) return;
     const entry_type = e.target.value;
     setForm((prev) => ({ ...emptyAttachForm, entry_type }));
     setSelectedPOs([]);
@@ -168,6 +198,13 @@ export default function GateEntryAdminPage() {
   // ============================================================
   // PURCHASE ORDER HELPERS
   // ============================================================
+  const handleVendorChange = (vendorId) => {
+    setForm((prev) => ({ ...prev, vendor_id: vendorId, expected_qty: "" }));
+    setSelectedPOs([]);
+    setSelectedMaterials({});
+    setError("");
+  };
+
   const fetchPODetails = async (poId) => {
     try {
       setFetchingPODetails(true);
@@ -206,9 +243,13 @@ export default function GateEntryAdminPage() {
   };
 
   const handleAddPurchaseOrder = async (po_id) => {
-    if (!po_id) return;
+    if (!po_id || fetchingPODetails) return;
+    if (!form.vendor_id || !pendingPOIds.has(String(po_id))) {
+      setError("Select an eligible Purchase Order for the selected vendor.");
+      return;
+    }
 
-    const po = purchaseOrders.rows.find((r) => String(r.id) === String(po_id));
+    const po = pendingPurchaseOrders.find((r) => String(r.id) === String(po_id));
     if (!po) {
       setError("Purchase order not found");
       return;
@@ -247,7 +288,15 @@ export default function GateEntryAdminPage() {
       }
     }
 
-    const finalItems = Array.isArray(poWithDetails.items) ? poWithDetails.items : [];
+    if (String(poWithDetails.vendor_id) !== String(form.vendor_id) || poWithDetails.approval_status !== "approved") {
+      setError("This Purchase Order is no longer eligible for the selected vendor.");
+      purchaseOrders.refetch();
+      return;
+    }
+    const finalItems = Array.isArray(poWithDetails.items)
+      ? poWithDetails.items.filter((item) => Number(item.qty || 0) > Number(item.received_qty || 0))
+      : [];
+    poWithDetails = { ...poWithDetails, items: finalItems };
     if (finalItems.length === 0) {
       setError(`PO #${po.po_no || po.id} has no materials assigned`);
       return;
@@ -262,9 +311,6 @@ export default function GateEntryAdminPage() {
       })),
     }));
 
-    if (poWithDetails.vendor_id) {
-      setForm((prev) => ({ ...prev, vendor_id: poWithDetails.vendor_id }));
-    }
     setError("");
   };
 
@@ -275,9 +321,6 @@ export default function GateEntryAdminPage() {
       delete updated[poId];
       return updated;
     });
-    if (selectedPOs.length <= 1) {
-      setForm((prev) => ({ ...prev, vendor_id: "" }));
-    }
   };
 
   const handleToggleMaterial = (poId, material) => {
@@ -347,7 +390,7 @@ export default function GateEntryAdminPage() {
   };
 
   const handleAddSalesOrder = async (so_id) => {
-    if (!so_id) return;
+    if (!so_id || fetchingSODetails || !form.customer_id) return;
 
     const so = salesOrderGroups.rows.find((r) => String(r.id) === String(so_id));
     if (!so) {
@@ -359,46 +402,27 @@ export default function GateEntryAdminPage() {
       return;
     }
 
-    let soWithDetails = so;
-    let items = so.items || [];
-    const hasValidItems =
-      Array.isArray(items) && items.length > 0 && items.some((item) => item.material_id);
-
-    if (!hasValidItems) {
-      const detailedSO = await fetchSODetails(so_id);
-      if (detailedSO) {
-        soWithDetails = detailedSO;
-        items = detailedSO.items || [];
-      } else {
-        if (typeof items === "string") {
-          try {
-            items = JSON.parse(items);
-          } catch (e) {
-            items = [];
-          }
-        }
-        items = items.map((item) => ({
-          ...item,
-          material_id: item.material_id || item.id,
-          material: { id: item.material_id || item.id, name: `Material ${item.material_id || item.id}` },
-        }));
-        soWithDetails = { ...so, items };
+    // Refresh grouped data to obtain authoritative order and line statuses.
+    let soWithDetails;
+    setFetchingSODetails(true);
+    try {
+      const res = await getSalesOrdersGroupedApi({gate_availability: "1"});
+      const rows = res.data.data ?? res.data;
+      soWithDetails = rows.find((r) => String(r.id) === String(so_id));
+      if (!soWithDetails || !eligibleSalesOrder(soWithDetails) || String(soWithDetails.customer_id)!==String(form.customer_id)) {
+        setError("This Sales Order is no longer available for loading.");
+        salesOrderGroups.refetch();
+        return;
       }
-    }
-
-    const finalItems = Array.isArray(soWithDetails.items) ? soWithDetails.items : [];
-    if (finalItems.length === 0) {
-      setError(`SO #${so.so_no || so.id} has no materials assigned`);
+    } catch (err) {
+      setError("Unable to verify current Sales Order status. Please try again.");
       return;
+    } finally {
+      setFetchingSODetails(false);
     }
-
+    const selectableItems = soWithDetails.items.filter(eligibleSalesLine);
+    soWithDetails = { ...soWithDetails, items: selectableItems };
     setSelectedSOs((prev) => [...prev, soWithDetails]);
-
-    const selectableItems = finalItems.filter((m) => {
-      const ordered = Number(m.qty || 0);
-      const dispatched = Number(m.dispatched_qty || 0);
-      return ordered - dispatched > 0;
-    });
 
     setSelectedSalesMaterials((prev) => ({
       ...prev,
@@ -421,9 +445,7 @@ export default function GateEntryAdminPage() {
       delete updated[soId];
       return updated;
     });
-    if (selectedSOs.length <= 1) {
-      setForm((prev) => ({ ...prev, customer_id: "" }));
-    }
+
   };
 
   const handleToggleSalesMaterial = (soId, material) => {
@@ -436,7 +458,7 @@ export default function GateEntryAdminPage() {
         ...prev,
         [soId]: exists
           ? current.filter((m) => String(m.material_id) !== String(material.material_id))
-          : [...current, { material_id: material.material_id, qty: material.qty || "" }],
+          : [...current, { material_id: material.material_id, qty: "" }],
       };
     });
   };
@@ -470,6 +492,10 @@ export default function GateEntryAdminPage() {
       };
 
       if (form.entry_type === "purchase") {
+        if (!form.vendor_id || selectedPOs.some((po) => String(po.vendor_id) !== String(form.vendor_id))) {
+          setError("Please select a vendor and Purchase Orders belonging to that vendor.");
+          return;
+        }
         if (selectedPOs.length === 0) {
           setError("Please select at least one Purchase Order.");
           return;
@@ -518,6 +544,7 @@ export default function GateEntryAdminPage() {
         payload.challan_no = form.challan_no;
         payload.expected_qty = Number(form.expected_qty);
       } else if (form.entry_type === "sales") {
+        if (!form.customer_id || selectedSOs.some(so=>String(so.customer_id)!==String(form.customer_id))) { setError("Select Sales Orders belonging to the selected customer."); return; }
         if (selectedSOs.length === 0) {
           setError("Please select at least one Sales Order.");
           return;
@@ -552,6 +579,15 @@ export default function GateEntryAdminPage() {
           return;
         }
 
+        const fresh = await getSalesOrdersGroupedApi({gate_availability:"1"});
+        const freshRows = fresh.data.data ?? fresh.data;
+        for (const order of sales_orders) {
+          const current = freshRows.find(r=>String(r.id)===String(order.so_id));
+          if (!current || !eligibleSalesOrder(current) || order.materials.some(m=>{const line=current.items.find(i=>String(i.material_id)===String(m.material_id));return !line || !eligibleSalesLine(line) || !Number.isFinite(m.qty) || m.qty>Number(line.available_qty);})) {
+            setAvailabilityRows(freshRows); setSelectedSOs([]); setSelectedSalesMaterials({});
+            setError("Sales Order availability changed or requested quantity exceeds available stock. Please select the order again."); return;
+          }
+        }
         payload.customer_id = Number(form.customer_id);
         payload.sales_orders = sales_orders;
         payload.challan_no = form.challan_no;
@@ -600,6 +636,8 @@ export default function GateEntryAdminPage() {
       load();
       loadPending();
       loadMiscLog();
+      purchaseOrders.refetch();
+      refreshAvailability();
     } catch (err) {
       setError(err.response?.data?.msg || err.response?.data?.message || "Failed to attach details");
     } finally {
@@ -662,7 +700,7 @@ export default function GateEntryAdminPage() {
             </div>
           </div>
 
-          <form className="sf-form" onSubmit={handleAttach}>
+          <form className="sf-form rm-operational-form rm-attach-form" onSubmit={handleAttach}>
             <div className="sf-field">
               <label>Entry Type</label>
               <select name="entry_type" value={form.entry_type} onChange={handleEntryTypeChange}>
@@ -682,6 +720,19 @@ export default function GateEntryAdminPage() {
             {form.entry_type === "purchase" && (
               <>
                 <div className="sf-field">
+                  <EntitySelect
+                    entity="vendor"
+                    label="Select Vendor"
+                    value={form.vendor_id}
+                    onChange={handleVendorChange}
+                    filter={(vendor) => pendingVendorIds.has(String(vendor.id))}
+                    disabled={purchaseOrders.loading || fetchingPODetails || submitting}
+                    required
+                    placeholder="Search vendor…"
+                  />
+                  <p className="field-hint">Only vendors with approved POs awaiting delivery are shown.</p>
+                </div>
+                <div className="sf-field">
                   <label>Purchase Orders</label>
                   <EntitySelect
                     entity="purchase_order"
@@ -689,13 +740,15 @@ export default function GateEntryAdminPage() {
                     value=""
                     onChange={handleAddPurchaseOrder}
                     required={selectedPOs.length === 0}
-                    disabled={fetchingPODetails}
+                    filter={(po) => pendingPOIds.has(String(po.id)) && !selectedPOs.some((selected) => String(selected.id) === String(po.id))}
+                    disabled={!form.vendor_id || fetchingPODetails || submitting || purchaseOrders.loading}
+                    placeholder={form.vendor_id ? "Search pending Purchase Orders…" : "Select vendor first"}
                   />
                   {fetchingPODetails && (
                     <p className="field-hint" style={{ color: "#0f766e" }}>Loading PO details...</p>
                   )}
                   <p className="field-hint">
-                    You can select multiple approved Purchase Orders. After selecting a PO,
+                    You can select multiple pending Purchase Orders for the selected vendor. After selecting a PO,
                     choose one or more materials from that PO.
                   </p>
                 </div>
@@ -814,15 +867,18 @@ export default function GateEntryAdminPage() {
 
             {isSales && (
               <>
+                <div className="sf-field"><EntitySelect entity="customer" label="Select Customer" value={form.customer_id} onChange={handleCustomerChange} filter={c=>pendingCustomerIds.has(String(c.id))} disabled={salesOrderGroups.loading||fetchingSODetails||submitting} placeholder="Search customer…" required /></div>
                 <div className="sf-field">
                   <label>Sales Orders</label>
                   <EntitySelect
                     entity="sales_order_grouped"
+                    filter={(so) => String(so.customer_id)===String(form.customer_id) && salesOrderGroups.rows.some(r=>String(r.id)===String(so.id)&&eligibleSalesOrder(r)) && !selectedSOs.some((selected) => String(selected.id) === String(so.id))}
                     label="Add Sales Order"
                     value=""
                     onChange={handleAddSalesOrder}
                     required={selectedSOs.length === 0}
-                    disabled={fetchingSODetails}
+                    disabled={!form.customer_id || fetchingSODetails || submitting || salesOrderGroups.loading}
+                    placeholder={form.customer_id ? "Search pending Sales Orders…" : "Select customer first"}
                   />
                   {fetchingSODetails && (
                     <p className="field-hint" style={{ color: "#0f766e" }}>Loading SO details...</p>
@@ -872,7 +928,8 @@ export default function GateEntryAdminPage() {
                                 );
                                 const orderedQty = Number(material.qty || 0);
                                 const dispatchedQty = Number(material.dispatched_qty || 0);
-                                const remainingQty = orderedQty - dispatchedQty;
+                                const remainingQty = Math.max(0, orderedQty - dispatchedQty);
+                                const availableQty = Number(material.available_qty || 0);
                                 return (
                                   <div
                                     key={material.material_id}
@@ -883,7 +940,7 @@ export default function GateEntryAdminPage() {
                                         type="checkbox"
                                         checked={isSelected}
                                         onChange={() => handleToggleSalesMaterial(so.id, material)}
-                                        disabled={remainingQty <= 0}
+                                        disabled={availableQty <= 0}
                                       />
                                       <span>
                                         <strong>
@@ -898,7 +955,7 @@ export default function GateEntryAdminPage() {
                                           </span>
                                         )}
                                         <small>
-                                          Ordered: {material.qty} @ ₹{material.rate} | Remaining: {remainingQty}
+                                          Ordered: {material.qty} Qtl | Loaded: {dispatchedQty} Qtl | Remaining: {remainingQty} Qtl | Reserved: {Number(material.reserved_qty || 0).toFixed(3)} Qtl | Available: {availableQty.toFixed(3)} Qtl
                                           {remainingQty <= 0 && " (Fully Dispatched)"}
                                         </small>
                                       </span>
@@ -907,8 +964,8 @@ export default function GateEntryAdminPage() {
                                       <input
                                         type="number"
                                         min="0"
-                                        step="0.01"
-                                        max={remainingQty}
+                                        step="any"
+                                        max={availableQty}
                                         className="material-qty-input"
                                         placeholder="Qty to Load (Qtl)"
                                         value={selectedMaterial?.qty || ""}
@@ -946,7 +1003,7 @@ export default function GateEntryAdminPage() {
 
             {isOther && (
               <>
-                <div className="sf-field">
+                <div className="sf-field rm-full-row">
                   <label>Misc Items Received (optional)</label>
                   <p className="field-hint" style={{ marginTop: 0 }}>
                     Not stock in the formal Inventory sense — just a record of what this
@@ -1159,7 +1216,7 @@ export default function GateEntryAdminPage() {
         steps={[
           "The Gate generates a token (Vehicle + Driver + Driver Photo) when a truck arrives. It shows up here as 'Waiting on Admin' straight away — before check-in.",
           "Pick that token above (or click 'Attach Details' in the table), choose its Entry Type, and attach the approved Purchase Order(s) or Sales Order(s) — same picker you'd have used at the Gate before, just moved here.",
-          "For Purchase, pick one or more approved POs and the materials/quantities being delivered, plus the Challan No. and Expected Qty.",
+          "For Purchase, select a vendor, then pick one or more approved POs with outstanding quantities and the materials/quantities being delivered, plus the Challan No. and Expected Qty.",
           "For Sales (Outbound Loading), pick one or more approved SOs and the materials/quantities to be loaded.",
           "For Empty/Miscellaneous, list what the truck dropped off (item, qty, unit) and where it was stored — this isn't tracked in the formal Inventory system, just logged here so it isn't lost track of. Challan No. and Remarks are optional too.",
           "Submitting leaves the vehicle 'Ready for check-in'. The Gate then checks it in, which routes it into its next queue: Purchase trucks join Sampling; Empty/Misc and Sales trucks join Weighment. The normal journey from there (Lab, Weighbridge, Warehouse, Loading…) proceeds exactly as before.",

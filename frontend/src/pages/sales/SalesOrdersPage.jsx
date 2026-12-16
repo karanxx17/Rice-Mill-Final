@@ -7,6 +7,7 @@ import {
   updateSalesOrderHeaderApi,
   deleteSalesOrderApi,
 } from "../../api/api";
+import { createPortal } from "react-dom";
 import DataTable from "../../components/DataTable";
 import EntitySelect from "../../components/EntitySelect";
 import ModuleGuide from "../../components/ModuleGuide";
@@ -41,6 +42,8 @@ export default function SalesOrdersPage() {
 
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  const [closeDialog, setCloseDialog] = useState(null);
+  const [closing, setClosing] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -326,24 +329,35 @@ export default function SalesOrdersPage() {
   // Close / cancel ONE material line (item given) or the WHOLE sales order
   // (item omitted). The server keeps the order's own status in step, so a
   // closed / cancelled order lands in the Closed / Cancelled tab.
-  const applyStatus = async (so, status, item) => {
+  const applyStatus = async (so, status, item, confirmed = false) => {
     let question;
-    if (item) {
-      question =
-        status === "cancelled"
-          ? `Cancel the ${materialLabel(item.material_id)} line on ${so.so_no}?`
-          : `Close the ${materialLabel(item.material_id)} line on ${so.so_no}?`;
-    } else if (status === "cancelled") {
+    if (status === "closed") {
+      const lines = item ? [item] : (so.items || []);
+      const ordered = lines.reduce((sum, i) => sum + Number(i.qty || 0), 0);
+      const loaded = lines.reduce((sum, i) => sum + Number(i.dispatched_qty || 0), 0);
+      const remaining = lines.reduce((sum, i) => sum + Math.max(0, Number(i.qty || 0) - Number(i.dispatched_qty || 0)), 0);
+      const fmt = (qty) => qty.toLocaleString("en-IN", { maximumFractionDigits: 6 });
+      const breakdown = lines.length > 1 ? "\n\nMaterial-wise unfulfilled quantity:\n" + lines.map(i =>
+        `${materialLabel(i.material_id)}: ${fmt(Math.max(0, Number(i.qty || 0) - Number(i.dispatched_qty || 0)))} Qtl`
+      ).join("\n") : "";
+      question = `Are you sure you want to close ${item ? `the ${materialLabel(item.material_id)} line on ` : "Sales Order "}${so.so_no}?\n\n` +
+        `Ordered quantity: ${fmt(ordered)} Qtl\n` +
+        `Already loaded: ${fmt(loaded)} Qtl\n` +
+        `Remaining unfulfilled quantity: ${fmt(remaining)} Qtl` + breakdown +
+        "\n\nClosing will stop further loading. Already loaded quantities will remain deducted from stock.";
+    } else if (item) {
+      question = `Cancel the ${materialLabel(item.material_id)} line on ${so.so_no}?`;
+    } else {
       const loaded = (so.items || []).reduce((sum, i) => sum + Number(i.dispatched_qty || 0), 0);
       question =
         `Cancel the whole Sales Order ${so.so_no}?\n\n` +
         `Every material on it will be cancelled, at whatever stage it is.` +
         (loaded > 0 ? `\n${loaded} Qtl already loaded stays on record.` : "") +
         `\nThis can't be undone.`;
-    } else {
-      question = `Close Sales Order ${so.so_no}? All of its materials are completed.`;
     }
-    if (!window.confirm(question)) return;
+    if (status === "closed") {
+      if (!confirmed) { setCloseDialog({ so, item, question }); return; }
+    } else if (!window.confirm(question)) return;
 
     setError("");
     setInfo("");
@@ -367,6 +381,23 @@ export default function SalesOrdersPage() {
 
   return (
     <div>
+      {closeDialog && createPortal(
+        <div style={{position:"fixed", inset:0, zIndex:10000, background:"rgba(20,32,29,.48)", display:"flex", alignItems:"center", justifyContent:"center", padding:16}} onKeyDown={(e) => { if (e.key === "Escape" && !closing) setCloseDialog(null); }}>
+          <section role="alertdialog" aria-modal="true" aria-labelledby="close-so-title" aria-describedby="close-so-description" style={{background:"#fffdf7", color:"#14201d", border:"1px solid #e0d6bd", borderRadius:18, padding:24, width:"min(540px, 100%)", maxHeight:"85vh", overflowY:"auto", boxShadow:"0 20px 60px #0003"}}>
+            <h2 id="close-so-title" style={{margin:"0 0 16px", color:"#0f766e"}}>Close Sales Order?</h2>
+            <div id="close-so-description" style={{whiteSpace:"pre-wrap", lineHeight:1.6}}>{closeDialog.question}</div>
+            <div style={{display:"flex", justifyContent:"flex-end", gap:12, marginTop:24}}>
+              <button type="button" autoFocus className="dt-btn" disabled={closing} onClick={() => setCloseDialog(null)}>Cancel</button>
+              <button type="button" className="dt-btn" style={{background:"#0f766e", color:"white", padding:"10px 18px"}} disabled={closing} onClick={async () => {
+                if (closing) return;
+                setClosing(true);
+                try { await applyStatus(closeDialog.so, "closed", closeDialog.item, true); }
+                finally { setClosing(false); setCloseDialog(null); }
+              }}>{closing ? "Closing..." : "Confirm Close"}</button>
+            </div>
+          </section>
+        </div>, document.body
+      )}
       <h2 style={{ marginTop: 0 }}>Sales Orders</h2>
       {error && <div className="dt-error">{error}</div>}
       {info && (
@@ -592,13 +623,14 @@ export default function SalesOrdersPage() {
         onEdit={handleEditSo}
         onDelete={handleDeleteWholeSoById}
         // Live orders: Edit + Cancel. Once cancelled, the only action left is Delete.
-        showEdit={(row) => orderStatusOf(row) !== "cancelled"}
+        showEdit={(row) => !["closed", "cancelled"].includes(orderStatusOf(row))}
         showDelete={(row) => orderStatusOf(row) === "cancelled"}
         extraActions={(row) =>
           ["closed", "cancelled"].includes(orderStatusOf(row)) ? null : (
-            <button className="dt-btn dt-btn-danger" onClick={() => handleCancelSo(row)}>
-              Cancel
-            </button>
+            <>
+              <button className="dt-btn dt-btn-danger" onClick={() => handleCancelSo(row)}>Cancel</button>
+              <button className="dt-btn" onClick={() => handleCloseSo(row)}>Close</button>
+            </>
           )
         }
         columns={[
@@ -655,21 +687,7 @@ export default function SalesOrdersPage() {
             label: "Status",
             render: (row) => {
               const st = orderStatusOf(row);
-              const live = !["closed", "cancelled"].includes(st);
-              return (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
-                  <StatusChip status={st} />
-                  {live && (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {st === "dispatched" && (
-                        <button className="dt-btn" onClick={() => handleCloseSo(row)}>
-                          Close SO
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
+              return <StatusChip status={st} />;
             },
           },
         ]}
@@ -685,7 +703,7 @@ export default function SalesOrdersPage() {
           "Edit opens that SO's full details: change customer/order type/date once for the whole order, edit or remove any existing material line, and add more materials to it at any time.",
           "Each material line still moves through Gate → Loading independently, since each is its own material with its own quantity and status.",
           "Cancel/Close apply per material line, since different materials on the same SO can be at different stages of delivery. A line shows Completed once it is fully loaded; Close then finishes it. Once every line is closed or cancelled, the whole SO moves to the Closed / Cancelled tab.",
-          "Cancel (Actions column) cancels the whole order at whatever stage it is - nothing more can be loaded against it and it moves to the Cancelled tab. Quantities already loaded stay on record. Close SO (Status column) appears once every material is Completed.",
+          "Cancel (Actions column) cancels the whole order at whatever stage it is - nothing more can be loaded against it and it moves to the Cancelled tab. Quantities already loaded stay on record. Close (Actions column) closes the whole order at any stage; only actual loaded quantities remain deducted from stock.",
           "An order can't be deleted while it is live. Once it is Cancelled, Delete is the only action left, and it removes that order from the list permanently.",
           "Tabs: Confirmed = open orders (including part-loaded ones), Completed = fully loaded, Closed, Cancelled - each with a live count.",
         ]}

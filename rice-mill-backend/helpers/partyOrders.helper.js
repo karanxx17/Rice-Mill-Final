@@ -132,13 +132,13 @@ const buildPartyOrders = async (query = {}) => {
 
   // ---- sales side: loadings per SO ----
   const loadings = soIds.length
-    ? await Loading.findAll({ where: { so_id: { [Op.in]: soIds }, is_deleted: false }, attributes: ["id", "so_id", "gate_entry_id", "loaded_at", "loaded_qty"] })
+    ? await Loading.findAll({ where: { so_id: { [Op.in]: soIds }, is_deleted: false }, attributes: ["id", "so_id", "gate_entry_id", "loaded_at", "loaded_qty", "items"] })
     : [];
 
   // ---- trucks currently inside the mill, per order ----
   const [poLinks, soLinks] = await Promise.all([
-    poIds.length ? GateEntryPurchaseOrder.findAll({ where: { po_id: { [Op.in]: poIds }, is_deleted: false }, attributes: ["po_id", "gate_entry_id"] }) : [],
-    soIds.length ? GateEntrySalesOrder.findAll({ where: { so_id: { [Op.in]: soIds }, is_deleted: false }, attributes: ["so_id", "gate_entry_id"] }) : [],
+    poIds.length ? GateEntryPurchaseOrder.findAll({ where: { po_id: { [Op.in]: poIds }, is_deleted: false }, attributes: ["po_id", "gate_entry_id", "material_id", "qty"] }) : [],
+    soIds.length ? GateEntrySalesOrder.findAll({ where: { so_id: { [Op.in]: soIds }, is_deleted: false }, attributes: ["so_id", "gate_entry_id", "material_id", "qty"] }) : [],
   ]);
   const linkedGateIds = [...new Set([...poLinks, ...soLinks].map((l) => Number(l.gate_entry_id)))];
   const gates = linkedGateIds.length
@@ -146,6 +146,28 @@ const buildPartyOrders = async (query = {}) => {
     : [];
   const inMill = new Set(gates.filter((g) => !["exited", "cancelled"].includes(g.gate_status)).map((g) => Number(g.id)));
   const activeTrucks = (links, field, id) => new Set(links.filter((l) => Number(l[field]) === Number(id) && inMill.has(Number(l.gate_entry_id))).map((l) => Number(l.gate_entry_id))).size;
+
+  // Read-only planned quantities on active gate assignments, net of recorded SO loading.
+  const planned = new Map();
+  const loadedByGate = new Map();
+  for (const load of loadings) for (const item of asArray(load.items)) {
+    if (Number(item.so_id || load.so_id) !== Number(load.so_id)) continue;
+    const key = `${load.so_id}:${item.material_id}:${load.gate_entry_id}`;
+    loadedByGate.set(key, (loadedByGate.get(key) || 0) + Number(item.qty || 0));
+  }
+  for (const [kind, links, field] of [["po", poLinks, "po_id"], ["so", soLinks, "so_id"]]) {
+    const assigned = new Map();
+    for (const link of links) {
+      if (!inMill.has(Number(link.gate_entry_id))) continue;
+      const key = `${link[field]}:${link.material_id}:${link.gate_entry_id}`;
+      assigned.set(key, (assigned.get(key) || 0) + Number(link.qty || 0));
+    }
+    for (const [key, qty] of assigned) {
+      const materialKey = `${kind}:${key.split(":").slice(0, 2).join(":")}`;
+      const outstanding = Math.max(0, qty - (kind === "so" ? loadedByGate.get(key) || 0 : 0));
+      planned.set(materialKey, (planned.get(materialKey) || 0) + outstanding);
+    }
+  }
 
   // ---- names ----
   const materialIds = new Set();
@@ -163,8 +185,21 @@ const buildPartyOrders = async (query = {}) => {
 
   const finish = (base) => {
     const pending = Math.max(0, base.ordered_qty - base.done_qty);
+    const active = OPEN.includes(base.status);
+    const seen = new Set();
+    const lines = base.lines.map(line => {
+      const key = `${base.kind}:${base.id}:${line.material_id}`;
+      const assigned = active && !seen.has(key) ? planned.get(key) || 0 : 0;
+      seen.add(key);
+      return { ...line, command_pending: r3(assigned), command_provisional: active ? r3(line.ordered - line.done - assigned) : 0, command_actual: r3(line.ordered - line.done) };
+    });
+    const command_pending = r3(lines.reduce((sum, line) => sum + line.command_pending, 0));
     return {
       ...base,
+      lines,
+      command_pending,
+      command_provisional: active ? r3(base.ordered_qty - base.done_qty - command_pending) : 0,
+      command_actual: r3(base.ordered_qty - base.done_qty),
       ordered_qty: r3(base.ordered_qty),
       done_qty: r3(base.done_qty),
       pending_qty: r3(pending),
@@ -182,7 +217,7 @@ const buildPartyOrders = async (query = {}) => {
     const lineRows = lines.map((l) => {
       const ordered = Number(l.qty) || 0;
       const done = l.received_qty != null ? Number(l.received_qty) || 0 : rebuilt.get(`${Number(po.id)}:${Number(l.material_id)}`) || 0;
-      return { material: matName.get(Number(l.material_id)) || (l.material_id ? `Material ${l.material_id}` : "—"), ordered: r3(ordered), done: r3(done), pending: r3(Math.max(0, ordered - done)) };
+      return { material_id: l.material_id, material: matName.get(Number(l.material_id)) || (l.material_id ? `Material ${l.material_id}` : "—"), ordered: r3(ordered), done: r3(done), pending: r3(Math.max(0, ordered - done)) };
     });
     const ordered = lineRows.reduce((s, l) => s + l.ordered, 0);
     const done = lineRows.reduce((s, l) => s + l.done, 0);
@@ -212,7 +247,7 @@ const buildPartyOrders = async (query = {}) => {
     const lineRows = lines.map((l) => {
       const ordered = Number(l.qty) || 0;
       const done = Number(l.dispatched_qty) || 0;
-      return { material: matName.get(Number(l.material_id)) || (l.material_id ? `Material ${l.material_id}` : "—"), ordered: r3(ordered), done: r3(done), pending: r3(Math.max(0, ordered - done)) };
+      return { material_id: l.material_id, material: matName.get(Number(l.material_id)) || (l.material_id ? `Material ${l.material_id}` : "—"), ordered: r3(ordered), done: r3(done), pending: r3(Math.max(0, ordered - done)) };
     });
     const ordered = lineRows.reduce((s, l) => s + l.ordered, 0);
     let done = lineRows.reduce((s, l) => s + l.done, 0);

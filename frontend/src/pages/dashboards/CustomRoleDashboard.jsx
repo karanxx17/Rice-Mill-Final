@@ -16,6 +16,9 @@ import CustomersPage from "../sales/CustomersPage";
 import SalesOrdersPage from "../sales/SalesOrdersPage";
 import UnloadingPage from "../warehouse/UnloadingPage";
 import LotsPage from "../warehouse/LotsPage";
+import StockAdjustmentTab from "../warehouse/StockAdjustmentTab";
+const StockSubmitPage = () => <StockAdjustmentTab />;
+const StockReviewPage = () => <StockAdjustmentTab reviewOnly />;
 import WarehousePage from "../warehouse/WarehousePage";
 import InventoryPage from "../warehouse/InventoryPage";
 import FinishedGoodsPage from "../warehouse/FinishedGoodsPage";
@@ -50,6 +53,8 @@ import PaymentSettlementPage from "../advisory/PaymentSettlementPage";
 // Adding a new page to any dashboard later? Add the matching entry both
 // here and in config/pageCatalog.js, or it can never be granted.
 const TAB_CATALOG = [
+  {code:"stock_adjustment.submit",key:"stock_adjustment:submit",label:"Stock Adjustment",Component:StockSubmitPage},
+  {code:"stock_adjustment.verify",key:"stock_adjustment:verify",label:"Stock Verification",Component:StockReviewPage},
   { code: permissionCode("gate", "entry"), key: "gate:entry", label: "Gate Entry", Component: GateEntryPage },
   { code: permissionCode("lab", "sampling"), key: "lab:sampling", label: "Sampling", Component: SamplingPage },
   { code: permissionCode("lab", "tests"), key: "lab:tests", label: "Lab Tests", Component: LabTestPage },

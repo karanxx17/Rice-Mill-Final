@@ -1,0 +1,27 @@
+/* Scoped layout only: existing operational controls and handlers are unchanged. */
+.sf-form.rm-operational-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.sf-form.rm-attach-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rm-operational-form > * { min-width: 0; }
+.rm-operational-form > .rm-full-row,
+.rm-operational-form > .multi-po-container { grid-column: 1 / -1; min-width: 0; margin: 0; }
+.rm-operational-form > button.sf-submit,
+.rm-loading-form > div:last-child,
+.rm-unloading-form > div:last-child { grid-column: 1 / -1; justify-self: end; }
+.rm-attach-form .po-selection-header { flex-wrap: wrap; }
+.rm-attach-form .po-selection-header > div { min-width: 0; overflow-wrap: anywhere; }
+.rm-attach-form .material-checkbox { min-width: 0; }
+.rm-attach-form .material-checkbox > span { min-width: 0; overflow-wrap: anywhere; }
+.rm-attach-form .material-qty-input { flex: 0 1 140px; width: 140px; min-width: 85px; }
+.rm-operational-form input[type="checkbox"] { width: 16px !important; height: 16px !important; min-height: 0 !important; padding: 0 !important; flex: 0 0 16px; accent-color: #10756e; }
+.rm-loading-form .rm-full-row { overflow-wrap: anywhere; }
+@media (max-width: 1000px) { .sf-form.rm-attach-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) {
+  .sf-form.rm-operational-form { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+  .rm-attach-form .po-material-row { flex-wrap: wrap; }
+  .rm-attach-form .material-checkbox { flex-basis: 100%; }
+  .rm-operational-form > button.sf-submit { justify-self: stretch; }
+}
