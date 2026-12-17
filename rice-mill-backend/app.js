@@ -66,6 +66,9 @@ app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 // ── Routes ────────────────────────────────────────────────────────────────
+const adminResetRoutes = require("./routes/adminReset.routes");
+app.use("/api/admin-reset", adminResetRoutes);
+app.use(adminResetRoutes.blockDuringReset);
 app.use(activityLogs.capture);
 app.use("/api/activity-logs", activityLogs.router);
 app.use("/api/auth",             authRoutes);

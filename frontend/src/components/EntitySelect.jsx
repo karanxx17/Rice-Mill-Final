@@ -14,8 +14,10 @@ export default function EntitySelect({
   creatable = false,
   context = {},
   onCreated,
+  getOptionLabel,
 }) {
   const config = ENTITY_OPTIONS[entity];
+  const optionLabel = getOptionLabel || config.getLabel;
 
   // Gate entries whose vehicle has already exited (or the entry was
   // cancelled) must never be pickable in a dropdown anywhere in the app —
@@ -96,9 +98,9 @@ export default function EntitySelect({
     if (!query) return visibleOptions;
     const q = query.toLowerCase();
     return visibleOptions.filter((o) =>
-      config.getLabel(o).toLowerCase().includes(q)
+      optionLabel(o).toLowerCase().includes(q)
     );
-  }, [visibleOptions, query, config]);
+  }, [visibleOptions, query, optionLabel]);
 
   const handleSelect = (row) => {
     onChange(row.id);
@@ -188,7 +190,7 @@ export default function EntitySelect({
     }
   };
 
-  const displayValue = open ? query : selected ? config.getLabel(selected) : "";
+  const displayValue = open ? query : selected ? optionLabel(selected) : "";
 
   return (
     <div className="es-field" ref={boxRef}>
@@ -329,7 +331,7 @@ export default function EntitySelect({
                       }`}
                       onMouseDown={() => handleSelect(row)}
                     >
-                      <span>{config.getLabel(row)}</span>
+                      <span>{optionLabel(row)}</span>
                       <span className="es-id">#{row.id}</span>
                     </div>
                   ))}

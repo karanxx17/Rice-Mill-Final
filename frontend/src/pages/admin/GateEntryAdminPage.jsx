@@ -28,6 +28,15 @@ const terminalSOStatuses = new Set(["closed", "cancelled", "canceled", "dispatch
 const eligibleSalesLine = (item) => !terminalSOStatuses.has(item.line_status || item.so_status) && Number(item.available_qty || 0) > 0;
 const eligibleSalesOrder = (so) => so.approval_status === "approved" && !terminalSOStatuses.has(so.order_status || so.so_status) && !terminalSOStatuses.has(so.so_status) && Array.isArray(so.items) && so.items.some(eligibleSalesLine);
 
+const gateOrderLabel = (row) => {
+  const items = Array.isArray(row.items) ? row.items : [row];
+  return `${row.po_no || row.so_no} — ${items.map(item => {
+    const rate = item.rate == null || item.rate === "" ? "not recorded" : `₹${item.rate}`;
+    const variety = item.variety?.variety_name ? ` (${item.variety.variety_name})` : "";
+    return `${item.material?.name || "Material"}${variety} — ${item.qty ?? "?"} Qtl — Rate: ${rate}`;
+  }).join("; ")}`;
+};
+
 const emptyAttachForm = {
   entry_type: "purchase",
   vendor_id: "",
@@ -736,6 +745,7 @@ export default function GateEntryAdminPage() {
                   <label>Purchase Orders</label>
                   <EntitySelect
                     entity="purchase_order"
+                    getOptionLabel={gateOrderLabel}
                     label="Add Purchase Order"
                     value=""
                     onChange={handleAddPurchaseOrder}
@@ -872,6 +882,7 @@ export default function GateEntryAdminPage() {
                   <label>Sales Orders</label>
                   <EntitySelect
                     entity="sales_order_grouped"
+                    getOptionLabel={gateOrderLabel}
                     filter={(so) => String(so.customer_id)===String(form.customer_id) && salesOrderGroups.rows.some(r=>String(r.id)===String(so.id)&&eligibleSalesOrder(r)) && !selectedSOs.some((selected) => String(selected.id) === String(so.id))}
                     label="Add Sales Order"
                     value=""

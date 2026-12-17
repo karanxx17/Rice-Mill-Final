@@ -1,3 +1,4 @@
+import ClearAllData from "../admin/ClearAllData";
 import ActivityLogsPage from "../admin/ActivityLogsPage";
 import StockAdjustmentTab from "../warehouse/StockAdjustmentTab";
 import { useState } from "react";
@@ -47,7 +48,7 @@ export default function AdminDashboard() {
 
   return (
     <DashboardLayout title="Admin Dashboard" tabs={tabs} activeTab={tab} onTabChange={setTab} theme="teal">
-      {tab === "dashboard" && <AdminAnalyticsPage />}
+      {tab === "dashboard" && <><ClearAllData /><AdminAnalyticsPage /></>}
       {tab === "master" && <MasterSettingsPage />}
       {tab === "vehicles" && <VehiclesDriversPage />}
       {tab === "customers" && <CustomersPage />}
