@@ -13,7 +13,9 @@ const {
   GateEntry,
   GateEntryPurchaseOrder,
   WeightSlip,
+  Lot,
 } = require("../models/index");
+const { lotCounts } = require("../helpers/materialSlipCalc.helper");
 const { generatePoNo } = require("../helpers/helperFunction");
 
 const poIncludes = [
@@ -142,7 +144,66 @@ const buildGroupedPurchaseOrder = (rows) => {
   }));
 };
 
+const closeablePO = (row) => ["approved", "pending_approval"].includes(row.approval_status);
+const closedGuard = (rows) => {
+  if (rows.some((row) => row.approval_status === "closed")) {
+    throw createError(409, "This Purchase Order is closed and cannot be edited, cancelled or deleted.");
+  }
+};
+
+async function closeSummary(rows) {
+  const ids = rows.map(r => r.id);
+  const [links, direct, historical] = await Promise.all([
+    GateEntryPurchaseOrder.findAll({ where: { po_id: { [Op.in]: ids }, is_deleted: false }, attributes: ["gate_entry_id"] }),
+    GateEntry.findAll({ where: { po_id: { [Op.in]: ids }, is_deleted: false }, attributes: ["id"] }),
+    Purchase.findAll({ where: { po_id: { [Op.in]: ids }, is_deleted: false }, attributes: ["id", "po_id"],
+      include: [{ model: GateEntry, as: "gateEntry", attributes: ["id"], where: { is_deleted: false, gate_status: { [Op.in]: ["parked", "exited"] } }, required: true }] }),
+  ]);
+  const entryIds = [...new Set([...links.map(l => l.gate_entry_id), ...direct.map(g => g.id)])];
+  const active_trucks = entryIds.length ? await GateEntry.count({ where: { id: { [Op.in]: entryIds }, is_deleted: false, gate_status: { [Op.notIn]: ["parked", "exited", "rejected"] } } }) : 0;
+  const lots = historical.length ? await Lot.findAll({ where: { purchase_id: { [Op.in]: historical.map(p => p.id) }, unloading_status: "completed", is_deleted: false } }) : [];
+  const hist = new Map();
+  const poByPurchase = new Map(historical.map(p => [String(p.id), p.po_id]));
+  for (const lot of lots) {
+    const key = String(poByPurchase.get(String(lot.purchase_id))) + ":" + String(lot.material_id);
+    hist.set(key, (hist.get(key) || 0) + (lotCounts(lot).total.qtl || 0));
+  }
+  const lines = new Map();
+  for (const row of rows) for (const item of normalizePoItems(row)) {
+    const ordered = Number(item.qty || 0);
+    const received = item.received_qty == null ? hist.get(String(row.id) + ":" + String(item.material_id)) || 0 : Number(item.received_qty);
+    lines.set(String(item.material_id) + ":" + String(item.variety_id || ""), { ordered, received, remaining: Math.max(0, ordered - received) });
+  }
+  const items = [...lines.values()];
+  return { active_trucks, ordered_qty: items.reduce((n, i) => n + i.ordered, 0), received_qty: items.reduce((n, i) => n + i.received, 0), remaining_qty: items.reduce((n, i) => n + i.remaining, 0) };
+}
+
 module.exports = {
+  closePreview: async (req, res, next) => {
+    try {
+      const rows = await PurchaseOrder.findAll({ where: { po_no: req.params.po_no, is_deleted: false } });
+      if (!rows.length) throw createError(404, "Purchase order not found");
+      if (!rows.every(closeablePO)) throw createError(409, "Only an open Purchase Order can be closed.");
+      res.json({ success: true, data: await closeSummary(rows) });
+    } catch (err) { next(err); }
+  },
+
+  // Closing is status-only. Existing receipt, lot, warehouse stock and payment
+  // records are deliberately not changed. Previously attached trucks may finish.
+  close: async (req, res, next) => {
+    try {
+      const { po_no } = req.params;
+      const result = await sequelize.transaction(async (t) => {
+        const rows = await PurchaseOrder.findAll({ where: { po_no, is_deleted: false }, transaction: t, lock: t.LOCK.UPDATE });
+        if (!rows.length) throw createError(404, "Purchase order not found");
+        if (!rows.every(closeablePO)) throw createError(409, "Only an open Purchase Order can be closed.");
+        await PurchaseOrder.update({ approval_status: "closed", updated_by: req.user.id }, { where: { po_no, is_deleted: false }, transaction: t });
+        return { po_no, approval_status: "closed", po_ids: rows.map(r => r.id) };
+      });
+      res.json({ success: true, msg: "PO " + po_no + " closed. Existing stock and receipts are preserved.", data: result });
+    } catch (err) { next(err); }
+  },
+
   getAllGrouped: async (req, res, next) => {
     try {
       const { search, vendor_id, plant_id } = req.query;
@@ -150,7 +211,7 @@ module.exports = {
       const where = { is_deleted: false };
       // Non-admins see approved POs, plus cancelled ones so a cancelled PO can
       // still be found in the list and deleted from it.
-      if (req.user.role?.role_name !== "admin") where.approval_status = { [Op.in]: ["approved", "cancelled"] };
+      if (req.user.role?.role_name !== "admin") where.approval_status = { [Op.in]: ["approved", "cancelled", "closed"] };
       if (vendor_id) where.vendor_id = vendor_id;
       if (plant_id) where.plant_id = plant_id;
       if (search) {
@@ -325,6 +386,10 @@ module.exports = {
           "po_no, vendor_id, material_id, qty, rate and po_date are required",
         );
       }
+
+      // Legacy single-line creation must not append material to a closed PO.
+      const closed = await PurchaseOrder.findOne({ where: { po_no, approval_status: "closed", is_deleted: false } });
+      if (closed) closedGuard([closed]);
 
       const [vendor, material] = await Promise.all([
         Vendor.findOne({ where: { id: vendor_id, is_deleted: false } }),
@@ -836,14 +901,16 @@ module.exports = {
 
       const rows = await PurchaseOrder.findAll({ where: { po_no, is_deleted: false } });
       if (!rows.length) throw createError(404, "Purchase order not found");
+      closedGuard(rows);
       if (rows.every((r) => r.approval_status === "cancelled")) {
         throw createError(400, `Purchase Order ${po_no} is already cancelled`);
       }
 
-      await PurchaseOrder.update(
+      const [cancelled] = await PurchaseOrder.update(
         { approval_status: "cancelled", updated_by: req.user ? req.user.id : null },
-        { where: { po_no, is_deleted: false } },
+        { where: { po_no, is_deleted: false, approval_status: { [Op.ne]: "closed" } } },
       );
+      if (!cancelled) throw createError(409, "This Purchase Order is no longer open.");
 
       // Same courtesy the Sales Order cancel gives: say so if trucks are still inside.
       let warning = null;
@@ -974,6 +1041,7 @@ module.exports = {
         where: { po_no, is_deleted: false },
       });
       if (rows.length === 0) throw createError(404, "Purchase order not found");
+      closedGuard(rows);
 
       if (vendor_id) {
         const vendor = await Vendor.findOne({
@@ -1011,6 +1079,7 @@ module.exports = {
         where: { id: req.params.id, is_deleted: false },
       });
       if (!po) throw createError(404, "Purchase order not found");
+      closedGuard([po]);
 
       const {
         po_no,
@@ -1026,6 +1095,10 @@ module.exports = {
         plant_id,
       } = req.body;
 
+      if (po_no && po_no !== po.po_no) {
+        const targetClosed = await PurchaseOrder.findOne({ where: { po_no, approval_status: "closed", is_deleted: false } });
+        if (targetClosed) closedGuard([targetClosed]);
+      }
       if (po_no || material_id || variety_id !== undefined) {
         const dup = await PurchaseOrder.findOne({
           where: {
@@ -1096,6 +1169,7 @@ module.exports = {
         where: { id: req.params.id, is_deleted: false },
       });
       if (!po) throw createError(404, "Purchase order not found");
+      closedGuard([po]);
 
       await po.update({
         is_deleted: true,

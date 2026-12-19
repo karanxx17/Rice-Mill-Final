@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { getMyPermissionsApi } from "../../api/api";
+import { useAuth } from "../../context/AuthContext";
 import { builtinRoleIdFromName, ROLE_ROUTES, ROLE_HOME_MODULE } from "../../constants/roles";
 import DashboardLayout from "./DashboardLayout";
+import AdminAnalyticsPage from "../admin/AdminAnalyticsPage";
+import ClearAllData from "../admin/ClearAllData";
+import ActivityLogsPage from "../admin/ActivityLogsPage";
+const AdminOverview = () => <><ClearAllData /><AdminAnalyticsPage /></>;
 import { permissionCode } from "../../config/pageCatalog";
 
 import GateEntryPage from "../gate/GateEntryPage";
@@ -95,6 +100,7 @@ const TAB_CATALOG = [
 ];
 
 export default function CustomRoleDashboard() {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [roleName, setRoleName] = useState("");
@@ -126,10 +132,21 @@ export default function CustomRoleDashboard() {
   const effectiveCodes =
     homeModule && !hasOwnGrant ? [...grantedCodes, ...homeTabs.map((t) => t.code)] : grantedCodes;
 
-  const visibleTabs = TAB_CATALOG.filter((t) => effectiveCodes.includes(t.code));
+  // A real admin on /dashboard keeps the existing operational grants and
+  // the three admin-only features available on /admin/dashboard. The role
+  // comes from the authenticated permissions API, not a client-side grant.
+  const isAdmin = String(roleName).trim().toLowerCase() === "admin";
+  const grantedTabs = TAB_CATALOG.filter((t) => effectiveCodes.includes(t.code));
+  const visibleTabs = isAdmin ? [
+    { key: "admin:dashboard", label: "Dashboard", Component: AdminOverview },
+    ...grantedTabs,
+    ...(!grantedTabs.some(t => t.key === "stock_adjustment:verify")
+      ? [{ key: "stock_adjustment:verify", label: "Stock Verification", Component: StockReviewPage }] : []),
+    { key: "admin:logs", label: "Logs", Component: ActivityLogsPage },
+  ] : grantedTabs;
 
   useEffect(() => {
-    if (!tab && visibleTabs.length > 0) setTab(visibleTabs[0].key);
+    if (visibleTabs.length > 0 && !visibleTabs.some(t => t.key === tab)) setTab(visibleTabs[0].key);
   }, [visibleTabs, tab]);
 
   if (loading) {
@@ -138,6 +155,12 @@ export default function CustomRoleDashboard() {
         <div style={{ padding: 24 }}>Loading your dashboard…</div>
       </DashboardLayout>
     );
+  }
+
+  // If the permissions endpoint is temporarily unavailable, keep the existing
+  // protected admin dashboard reachable instead of leaving an admin with no menu.
+  if (error && String(user?.role_name || "").trim().toLowerCase() === "admin") {
+    return <Navigate to="/admin/dashboard" replace />;
   }
 
   // A built-in role must never be stranded on the "no pages granted" screen

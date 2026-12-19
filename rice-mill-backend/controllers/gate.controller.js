@@ -207,6 +207,7 @@ const validateReferences = async ({
       if (!po) {
         throw createError(400, "Invalid po_id");
       }
+      if (po.approval_status === "closed") throw createError(409, "This Purchase Order is closed");
 
       // Make sure PO belongs to selected vendor
       if (Number(po.vendor_id) !== Number(vendor_id)) {
@@ -310,6 +311,7 @@ const validateReferences = async ({
       if (!po) {
         throw createError(400, "Invalid po_id");
       }
+      if (po.approval_status === "closed") throw createError(409, "This Purchase Order is closed");
     }
   }
 
@@ -1428,7 +1430,7 @@ attachDetails: async (req, res, next) => {
         where: {
           is_deleted: false,
           entry_type: "sales",
-          gate_status: { [Op.ne]: "exited" },
+          gate_status: { [Op.notIn]: ["exited", "parked", "rejected"] },
           id: { [Op.ne]: pendingEntry.id },
         },
         attributes: ["id"],
@@ -1501,7 +1503,7 @@ attachDetails: async (req, res, next) => {
         // STATUS VALIDATION
         // --------------------------------------------------------
 
-        if (["cancelled", "closed"].includes(salesOrder.so_status)) {
+        if (["cancelled", "closed", "dispatched"].includes(salesOrder.so_status)) {
           throw createError(
             400,
             `Sales Order ${so_id} is ${salesOrder.so_status}`
@@ -1607,6 +1609,9 @@ attachDetails: async (req, res, next) => {
           // ORDERED QTY
           // ------------------------------------------------------
 
+          if (["closed", "cancelled", "dispatched"].includes(soMaterial.so_status)) {
+            throw createError(400, `Sales Order ${so_id}, material ${material_id} is ${soMaterial.so_status}`);
+          }
           const orderedQty = Number(soMaterial.qty || 0);
 
           if (!Number.isFinite(orderedQty) || orderedQty <= 0) {
@@ -1789,8 +1794,8 @@ attachDetails: async (req, res, next) => {
           throw createError(400, `Purchase Order ${po_id} not found`);
         }
 
-        if (purchaseOrder.approval_status === "cancelled") {
-          throw createError(400, `Purchase Order ${purchaseOrder.po_no || po_id} is cancelled`);
+        if (purchaseOrder.approval_status !== "approved") {
+          throw createError(400, `Purchase Order ${purchaseOrder.po_no || po_id} is ${purchaseOrder.approval_status}; only approved orders can be attached`);
         }
 
         // --------------------------------------------------------

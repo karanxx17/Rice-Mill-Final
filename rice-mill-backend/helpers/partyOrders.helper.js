@@ -184,14 +184,14 @@ const buildPartyOrders = async (query = {}) => {
   const customerName = new Map(customers.map((c) => [Number(c.id), c.name]));
 
   const finish = (base) => {
-    const pending = Math.max(0, base.ordered_qty - base.done_qty);
+    const pending = base.closed_po ? 0 : Math.max(0, base.ordered_qty - base.done_qty);
     const active = OPEN.includes(base.status);
     const seen = new Set();
     const lines = base.lines.map(line => {
       const key = `${base.kind}:${base.id}:${line.material_id}`;
       const assigned = active && !seen.has(key) ? planned.get(key) || 0 : 0;
       seen.add(key);
-      return { ...line, command_pending: r3(assigned), command_provisional: active ? r3(line.ordered - line.done - assigned) : 0, command_actual: r3(line.ordered - line.done) };
+      return { ...line, ...(base.closed_po ? { pending: 0 } : {}), command_pending: r3(assigned), command_provisional: active ? r3(line.ordered - line.done - assigned) : 0, command_actual: r3(line.ordered - line.done) };
     });
     const command_pending = r3(lines.reduce((sum, line) => sum + line.command_pending, 0));
     return {
@@ -204,7 +204,7 @@ const buildPartyOrders = async (query = {}) => {
       done_qty: r3(base.done_qty),
       pending_qty: r3(pending),
       progress_pct: base.ordered_qty > 0 ? Math.min(100, Math.round((base.done_qty / base.ordered_qty) * 100)) : 0,
-      status_label: STATUS[base.status].label,
+      status_label: base.closed_po ? "Closed" : STATUS[base.status].label,
       overdue: !!(base.validity && base.validity < today && !["completed", "cancelled", "rejected"].includes(base.status)),
     };
   };
@@ -228,12 +228,12 @@ const buildPartyOrders = async (query = {}) => {
     if (po.approval_status === "cancelled") status = "cancelled";
     else if (po.approval_status === "rejected") status = "rejected";
     else if (po.approval_status === "pending_approval") status = "pending_approval";
-    else if (completed) status = "completed";
+    else if (po.approval_status === "closed" || completed) status = "completed";
     else if (done > 0 || trucksActive > 0) status = "in_progress";
     else status = "not_started";
     const { first, last } = minMax(myPurchases.map((p) => ymdOf(p.purchase_date)));
     orders.push(finish({
-      kind: "po", id: Number(po.id), order_no: po.po_no, party_key: `v:${po.vendor_id}`, party_id: Number(po.vendor_id),
+      kind: "po", closed_po: po.approval_status === "closed", id: Number(po.id), order_no: po.po_no, party_key: `v:${po.vendor_id}`, party_id: Number(po.vendor_id),
       party_name: vendorName.get(Number(po.vendor_id)) || `Vendor ${po.vendor_id}`, party_kind: "vendor",
       order_date: ymdOf(po.po_date), validity: ymdOf(po.validity), status, materials: [...new Set(lineRows.map((l) => l.material))],
       ordered_qty: ordered, done_qty: done, lines: lineRows, trucks_done: myPurchases.length, trucks_active: trucksActive,
@@ -435,7 +435,7 @@ const buildPartyOrdersPdfSpec = (data) => {
       : [],
     footnotes: [
       "Quantities are in Qtl. Ordered / Received-Loaded count approved, non-cancelled orders; Pending is what is still left on orders that are in progress or not started. Orders awaiting approval, rejected or cancelled are listed but not counted in the quantities.",
-      "Completed = every line received (PO) or loaded (SO) in full. In progress = something received/loaded, or a truck for the order is inside the mill. Trucks = completed trips (+ trucks currently in the mill). Avg days to complete = order date to last receipt / loading, for completed orders.",
+      "Completed includes orders fulfilled in full or manually closed. In progress = something received/loaded, or a truck for the order is inside the mill. Trucks = completed trips (+ trucks currently in the mill). Avg days to complete = order date to last receipt / loading, for completed orders.",
     ],
   };
 };

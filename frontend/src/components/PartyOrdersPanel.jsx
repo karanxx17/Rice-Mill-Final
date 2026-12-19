@@ -85,7 +85,7 @@ function OrderHistory({ party }) {
               <td>{o.validity ? dmy(o.validity) : "—"}</td>
               <td>{o.materials.join(", ") || "—"}</td>
               <td>
-                <span className="po-status" style={{ color: st.color, background: st.bg }}>{st.label}</span>
+                <span className="po-status" style={{ color: st.color, background: st.bg }}>{o.status_label || st.label}</span>
                 {o.overdue && <span className="po-late">past validity</span>}
               </td>
               <td className="num">{qtl(o.ordered_qty)}</td>
@@ -322,7 +322,7 @@ export default function PartyOrdersPanel() {
       <div className="po-note">
         Quantities are in Qtl. Ordered / Received-Loaded count approved, non-cancelled orders; Pending is what is left on orders
         that are in progress or not started. Orders awaiting approval, rejected or cancelled are listed but not counted in the
-        quantities. Completed = every line received (PO) or loaded (SO) in full; In progress = something received / loaded, or a
+        quantities. Completed includes orders fulfilled in full or manually closed; In progress = something received / loaded, or a
         truck for the order is inside the mill.
       </div>
 

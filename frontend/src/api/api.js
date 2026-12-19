@@ -91,6 +91,10 @@ export const updatePurchaseOrderApi = (id, data) =>
 export const deletePurchaseOrderApi = (id) =>
   axiosInstance.delete(`/purchases/${id}`);
 // Cancel a whole PO (any stage); only a cancelled PO can then be deleted.
+export const getPurchaseOrderClosePreviewApi = (po_no) =>
+  axiosInstance.get(`/purchases/po/${encodeURIComponent(po_no)}/close-preview`);
+export const closePurchaseOrderApi = (po_no) =>
+  axiosInstance.patch(`/purchases/po/${encodeURIComponent(po_no)}/close`);
 export const cancelPurchaseOrderApi = (po_no) =>
   axiosInstance.patch(`/purchases/po/${encodeURIComponent(po_no)}/cancel`);
 export const deleteCancelledPurchaseOrderApi = (po_no) =>

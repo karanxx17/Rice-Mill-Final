@@ -15,6 +15,7 @@ export default function EntitySelect({
   context = {},
   onCreated,
   getOptionLabel,
+  suppliedOptions,
 }) {
   const config = ENTITY_OPTIONS[entity];
   const optionLabel = getOptionLabel || config.getLabel;
@@ -35,8 +36,9 @@ export default function EntitySelect({
           (filter ? filter(row) : true)
       : filter;
 
-  const [options, setOptions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [fetchedOptions, setOptions] = useState([]);
+  const options = suppliedOptions ?? fetchedOptions;
+  const [loading, setLoading] = useState(suppliedOptions == null);
   const [loadError, setLoadError] = useState(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -53,6 +55,7 @@ export default function EntitySelect({
   );
 
   useEffect(() => {
+    if (suppliedOptions != null) { setLoading(false); setLoadError(false); return; }
     let alive = true;
     setLoading(true);
     setLoadError(false);
@@ -70,7 +73,7 @@ export default function EntitySelect({
     return () => {
       alive = false;
     };
-  }, [entity]);
+  }, [entity, suppliedOptions != null]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {

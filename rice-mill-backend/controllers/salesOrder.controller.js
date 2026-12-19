@@ -139,7 +139,7 @@ const enrichSoRows = async (rows) => {
 async function addGateAvailability(orders) {
   const ids = orders.map(o => o.id);
   if (!ids.length) return orders;
-  const gates = await GateEntry.findAll({where:{is_deleted:false,entry_type:'sales',gate_status:{[Op.ne]:'exited'}},attributes:['id']});
+  const gates = await GateEntry.findAll({where:{is_deleted:false,entry_type:'sales',gate_status:{[Op.notIn]:['exited','parked','rejected']}},attributes:['id']});
   const gateIds = gates.map(g=>g.id);
   const assigned = new Map(), loaded = new Map(), reserved = new Map();
   if (gateIds.length) {

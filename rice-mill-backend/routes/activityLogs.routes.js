@@ -20,7 +20,7 @@ function capture(req,res,next){
  const actorPromise=(async()=>{try{const token=/^Bearer\s+(.+)$/i.exec(req.headers.authorization||'')?.[1];if(!token)return null;const payload=require('jsonwebtoken').verify(token,process.env.ACCESS_TOKEN_SECRET);return await User.findByPk(payload.id,{attributes:['id','username','role_id','is_inactive'],include:[{model:Role,as:'role',attributes:['id','role_name']}]});}catch(e){console.error('Audit actor resolution failed:',e.message);return null;}})();
  const json=res.json;res.json=function(body){output=safe(body);return json.call(this,body);};
  res.on('finish',async()=>{if(res.statusCode<200||res.statusCode>=300||output?.success===false)return;const actor=await actorPromise||req.user;if(!actor||actor.is_inactive)return;
- const verb=path.match(/\/(finalize|swap|approve|reject|cancel|checkin|checkout|generatetoken|attach-details|review|convert|approval-edit)(?:\/|$)/)?.[1];
+ const verb=path.match(/\/(finalize|swap|approve|reject|cancel|close|checkin|checkout|generatetoken|attach-details|review|convert|approval-edit)(?:\/|$)/)?.[1];
  const action=verb==='review'?(req.body?.action==='reject'?'reject':req.body?.action==='adjust'?'adjust':'verify'):verb||(path.endsWith('/status')&&['closed','cancelled','approved','rejected'].includes(req.body?.status)?({closed:'close',cancelled:'cancel',approved:'approve',rejected:'reject'}[req.body.status]):null)||({POST:'create',PUT:'edit',PATCH:'edit',DELETE:'delete'}[req.method]);
  Log.create({actor_id:actor.id,actor_name:actor.username||String(actor.id),role_name:actor.role?.role_name,module,action,path,details:{request:safe(req.body),response:output},remarks:[]}).catch(e=>console.error('Activity log write failed:',e.message));
  });next();

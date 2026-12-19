@@ -20,6 +20,7 @@ router.get(
 );
 router.get("/", Controller.getAll);
 router.get("/:id", Controller.getById);
+router.get("/po/:po_no/close-preview", Controller.closePreview);
 router.post("/", Controller.create);
 router.post("/bulk", Controller.bulkCreate);
 router.put(
@@ -36,6 +37,7 @@ router.patch("/po/:po_no/reject", authorize("admin"), Controller.reject);
 
 // Cancel the whole PO at any stage; only a cancelled PO can then be deleted
 router.patch("/po/:po_no/cancel", Controller.cancel);
+router.patch("/po/:po_no/close", Controller.close);
 router.delete("/po/:po_no", Controller.deleteByPoNo);
 router.put("/po/:po_no/items", Controller.addItem);
 router.post("/po/:po_no/items", Controller.addItem);

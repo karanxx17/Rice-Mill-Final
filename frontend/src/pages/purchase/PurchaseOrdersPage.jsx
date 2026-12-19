@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   getPurchaseOrdersGroupedApi,
   createPurchaseOrderBulkApi,
@@ -7,6 +8,8 @@ import {
   updatePurchaseOrderHeaderApi,
   deletePurchaseOrderApi,
   cancelPurchaseOrderApi,
+  closePurchaseOrderApi,
+  getPurchaseOrderClosePreviewApi,
   deleteCancelledPurchaseOrderApi,
 } from "../../api/api";
 import DataTable from "../../components/DataTable";
@@ -43,6 +46,8 @@ export default function PurchaseOrdersPage() {
 
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  const [closeDialog, setCloseDialog] = useState(null);
+  const [closeBusy, setCloseBusy] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -360,6 +365,35 @@ export default function PurchaseOrdersPage() {
     }
   };
 
+  const handleClosePo = async (po) => {
+    setError(""); setInfo("");
+    setCloseDialog({ po, preview: null });
+    setCloseBusy(true);
+    try {
+      const res = await getPurchaseOrderClosePreviewApi(po.po_no);
+      setCloseDialog({ po, preview: res.data.data });
+    } catch (err) {
+      setCloseDialog(null);
+      setError(err.response?.data?.message || err.response?.data?.msg || "Unable to load current purchase quantities.");
+    } finally { setCloseBusy(false); }
+  };
+
+  const confirmClosePo = async () => {
+    if (!closeDialog?.preview || closeBusy) return;
+    setCloseBusy(true);
+    try {
+      const res = await closePurchaseOrderApi(closeDialog.po.po_no);
+      if (editingPoNo === closeDialog.po.po_no) handleCancelEdit();
+      setInfo(res.data?.msg || "Purchase Order closed.");
+      setCloseDialog(null);
+      load();
+    } catch (err) {
+      setCloseDialog(null);
+      setError(err.response?.data?.message || err.response?.data?.msg || "Could not close Purchase Order.");
+      load();
+    } finally { setCloseBusy(false); }
+  };
+
   const handleDeleteWholePoById = (id) => {
     const po = orders.find((o) => String(o.id) === String(id));
     if (po) handleDeleteWholePo(po);
@@ -370,6 +404,27 @@ export default function PurchaseOrdersPage() {
 
   return (
     <div>
+      {closeDialog && createPortal(
+        <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(20,32,29,.48)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onKeyDown={(e) => { if (e.key === "Escape" && !closeBusy) setCloseDialog(null); }}>
+          <section role="alertdialog" aria-modal="true" aria-labelledby="close-po-title" aria-describedby="close-po-description" style={{ background: "#fffdf7", color: "#14201d", border: "1px solid #e0d6bd", borderRadius: 18, padding: 24, width: "min(540px, 100%)", maxHeight: "85vh", overflowY: "auto", boxShadow: "0 20px 60px #0003" }}>
+            <h2 id="close-po-title" style={{ margin: "0 0 16px", color: "#0f766e" }}>Close Purchase Order?</h2>
+            <div id="close-po-description" style={{ lineHeight: 1.65 }}>
+              <p>Are you sure you want to close <strong>{closeDialog.po.po_no}</strong>?</p>
+              {closeDialog.preview ? <>
+                <div>Ordered: <strong>{Number(closeDialog.preview.ordered_qty).toFixed(3)} Qtl</strong></div>
+                <div>Received (finalized): <strong>{Number(closeDialog.preview.received_qty).toFixed(3)} Qtl</strong></div>
+                <div>Remaining unfulfilled: <strong>{Number(closeDialog.preview.remaining_qty).toFixed(3)} Qtl</strong></div>
+                {closeDialog.preview.active_trucks > 0 && <p style={{ color: "#92400e" }}>{closeDialog.preview.active_trucks} attached truck(s) are still being processed. They can complete their existing receipts.</p>}
+                <p>Existing stock and receipts will be preserved. No new gate entries can be attached to this order. Trucks already attached may finish their existing receipts. This cannot be undone from the order page.</p>
+              </> : <p>Checking current receipt quantities…</p>}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginTop: 24 }}>
+              <button type="button" autoFocus className="dt-btn" disabled={closeBusy} onClick={() => setCloseDialog(null)}>Cancel</button>
+              <button type="button" className="dt-btn" style={{ background: "#0f766e", color: "white", padding: "10px 18px" }} disabled={closeBusy || !closeDialog.preview} onClick={confirmClosePo}>{closeBusy ? "Please wait…" : "Confirm Close"}</button>
+            </div>
+          </section>
+        </div>, document.body
+      )}
       <h2 style={{ marginTop: 0 }}>Purchase Orders</h2>
       {error && <div className="dt-error">{error}</div>}
       {info && (
@@ -605,13 +660,14 @@ export default function PurchaseOrdersPage() {
         onEdit={handleEditPo}
         onDelete={handleDeleteWholePoById}
         // Live POs: Edit + Cancel. Once cancelled, the only action left is Delete.
-        showEdit={(row) => row.approval_status !== "cancelled"}
+        showEdit={(row) => !["cancelled", "closed"].includes(row.approval_status)}
         showDelete={(row) => row.approval_status === "cancelled"}
         extraActions={(row) =>
-          row.approval_status === "cancelled" ? null : (
-            <button className="dt-btn dt-btn-danger" onClick={() => handleCancelPo(row)}>
-              Cancel
-            </button>
+          ["cancelled", "closed"].includes(row.approval_status) ? null : (
+            <>
+              <button className="dt-btn dt-btn-danger" onClick={() => handleCancelPo(row)}>Cancel</button>
+              {["approved", "pending_approval"].includes(row.approval_status) && <button className="dt-btn" disabled={closeBusy} onClick={() => handleClosePo(row)}>Close</button>}
+            </>
           )
         }
         columns={[
@@ -651,9 +707,9 @@ export default function PurchaseOrdersPage() {
                 fontSize: "12px",
                 fontWeight: "bold",
                 backgroundColor: row.approval_status === "approved" ? "#e3f1ee" :
-                              (row.approval_status === "rejected" || row.approval_status === "cancelled") ? "#fbeae7" : "#fdf1d6",
+                              (row.approval_status === "rejected" || row.approval_status === "cancelled") ? "#fbeae7" : row.approval_status === "closed" ? "#eee8d6" : "#fdf1d6",
                 color: row.approval_status === "approved" ? "#0b5f58" :
-                       (row.approval_status === "rejected" || row.approval_status === "cancelled") ? "#b3261e" : "#8a5a00"
+                       (row.approval_status === "rejected" || row.approval_status === "cancelled") ? "#b3261e" : row.approval_status === "closed" ? "#5b6660" : "#8a5a00"
               }}>
                 {row.approval_status?.replace("_", " ").toUpperCase() || "PENDING"}
               </span>
@@ -671,6 +727,7 @@ export default function PurchaseOrdersPage() {
           "Edit opens that PO's full details: change vendor/date/DO No. once for the whole order, edit or remove any existing material line, and add more materials to it at any time — a PO stays editable until it's fully processed.",
           "Each line item still moves through Gate → Weighbridge independently, since each is its own material with its own quantity.",
           "Cancel (Actions column) cancels the whole PO at whatever stage it is. A PO can't be deleted while it is live — once it is Cancelled, Delete is the only action left, and it removes that PO from the list permanently.",
+          "Close preserves receipts and stock and removes the PO from new gate attachments.",
           "There's no manual 'Convert' step — once a truck against a line item is gated in, sampled, lab-accepted, and weighed, the Purchase record is created automatically.",
         ]}
       />

@@ -5,7 +5,7 @@ dotenv.config();
 const cors = require("cors");
 const path = require("path");
 const { sequelize } = require("./models/index");
-const { scheduleAgingJob } = require("./jobs/agingJob");
+const { scheduleAgingJob } = require("./Jobs/agingJob");
 
 // ── Route Imports (grouped per ERP module — see Rice-Mill-ERP-Design.html Section 5) ──
 const authRoutes           = require("./routes/auth.routes");

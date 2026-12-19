@@ -91,7 +91,7 @@ PurchaseOrder.init(
 
     approval_status: {
       // "cancelled" = the whole PO was cancelled, at any stage. Only a cancelled PO can be deleted.
-      type: DataTypes.ENUM("pending_approval", "approved", "rejected", "cancelled"),
+      type: DataTypes.ENUM("pending_approval", "approved", "rejected", "cancelled", "closed"),
       allowNull: false,
       defaultValue: "pending_approval",
     },

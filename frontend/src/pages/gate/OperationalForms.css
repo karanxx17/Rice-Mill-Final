@@ -25,3 +25,25 @@
   .rm-attach-form .material-checkbox { flex-basis: 100%; }
   .rm-operational-form > button.sf-submit { justify-self: stretch; }
 }
+
+/* Loading uses the same light two-column form and stock panels as Unloading. */
+.rm-loading-materials { display: grid; gap: 14px; }
+.rm-loading-materials-head, .rm-loading-material-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.rm-loading-materials-head h3 { margin: 0; }
+.rm-loading-material-card {
+  border: 1px solid #e8e0cc; border-radius: 10px; padding: 16px;
+  display: grid; gap: 14px; background: #fff;
+}
+.rm-loading-material-grid {
+  display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  gap: 14px; align-items: start;
+}
+.rm-loading-material-grid > .sf-field { min-width: 0; }
+.rm-loading-material-grid input, .rm-loading-material-grid select { width: 100%; box-sizing: border-box; }
+.rm-loading-qty { min-height: 44px; padding: 10px 12px; display: flex; align-items: center; border-radius: 8px; background: #e3f1ee; color: #0b5f58; font-weight: 700; box-sizing: border-box; }
+.rm-loading-stock { padding: 10px 12px; border: 1px solid #e8e0cc; border-radius: 6px; background: #fffcf5; font-size: 13px; }
+.rm-loading-material-card .field-hint { margin: 3px 0 0; }
+@media (max-width: 1050px) { .rm-loading-material-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .rm-loading-material-grid { grid-template-columns: minmax(0, 1fr); } .rm-loading-material-card { padding: 12px; } }

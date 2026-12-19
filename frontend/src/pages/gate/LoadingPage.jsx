@@ -249,30 +249,17 @@ export default function LoadingPage() {
   };
 
   const toggleItemSelection = (materialId) => {
-    console.log("Toggling selection for:", materialId);
-    setSelectedItems(prev => {
-      const newSelection = prev.includes(materialId)
-        ? prev.filter(id => id !== materialId)
-        : [...prev, materialId];
-      
-      // Clean up quantities for deselected items
-      const newQuantities = { ...materialQuantities };
-      const newBagSizes = { ...materialBagSizes };
-      const newBagCounts = { ...materialBagCounts };
-      const newWarehouses = { ...materialWarehouses };
-      if (!newSelection.includes(materialId)) {
-        delete newQuantities[materialId];
-        delete newBagSizes[materialId];
-        delete newBagCounts[materialId];
-        delete newWarehouses[materialId];
+    const deselect = selectedItems.includes(materialId);
+    setSelectedItems(prev => deselect ? prev.filter(id => id !== materialId) : [...prev, materialId]);
+    if (deselect) {
+      for (const setter of [setMaterialQuantities, setMaterialBagSizes, setMaterialBagCounts, setMaterialWarehouses]) {
+        setter(prev => {
+          const next = { ...prev };
+          delete next[materialId];
+          return next;
+        });
       }
-      setMaterialQuantities(newQuantities);
-      setMaterialBagSizes(newBagSizes);
-      setMaterialBagCounts(newBagCounts);
-      setMaterialWarehouses(newWarehouses);
-      
-      return newSelection;
-    });
+    }
   };
 
   // Bag Size (kg) x Bags -> qty (Qtl) — same convention Unloading uses,
@@ -547,6 +534,7 @@ export default function LoadingPage() {
   return (
     <div>
       <h2 style={{ marginTop: 0 }}>Loading</h2>
+      <h3>{editingId ? "Edit Loading" : "Record Loading"}</h3>
       {error && <div className="dt-error">{error}</div>}
       {info && <div className="dt-success">{info}</div>}
 
@@ -580,248 +568,81 @@ export default function LoadingPage() {
               </div>
             </div>
             
-            {/* Materials Selection */}
-            <div className="sf-field rm-full-row">
-              <label>{editingId ? "Edit Materials in This Load" : "Materials to Load"}</label>
-              <div
-                style={{
-                  padding: "8px 10px",
-                  background: "#fffcf5",
-                  border: "1px solid #e8e0cc",
-                  borderRadius: 6,
-                  fontSize: 13,
-                }}
-              >
-                {loadingMaterials && (
-                  <div style={{ color: "#5b6660" }}>Loading materials...</div>
-                )}
-                
-                {!loadingMaterials && availableMaterials.length === 0 && (
-                  <div style={{ color: "#5b6660" }}>
-                    No materials found for this gate entry.
-                  </div>
-                )}
-                
-                {!loadingMaterials && availableMaterials.length > 0 && (
-                  <>
-                    {availableMaterials.map((material, idx) => {
-                      const isSelected = selectedItems.includes(material.id);
-                      const isSelectable =
-                        material.remaining_qty > 0 &&
-                        (editingId || !['dispatched', 'closed', 'cancelled'].includes(material.so_status));
-                      const currentQty = materialQuantities[material.id] || '';
-                      
-                      return (
-                        <div
-                          key={material.id}
-                          style={{
-                            marginTop: idx === 0 ? 0 : 8,
-                            paddingTop: idx === 0 ? 0 : 8,
-                            borderTop: idx === 0 ? "none" : "1px solid #e8e0cc",
-                            opacity: !isSelectable ? 0.6 : 1,
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => {
-                                if (isSelectable) {
-                                  toggleItemSelection(material.id);
-                                } else {
-                                  setError(`Cannot select ${material.material_name} - ${material.remaining_qty <= 0 ? 'No remaining quantity' : 'Order is ' + material.so_status}`);
-                                }
-                              }}
-                              disabled={!isSelectable}
-                              style={{ cursor: isSelectable ? "pointer" : "not-allowed" }}
-                            />
-                            <div style={{ flex: 1 }}>
-                              <strong>{material.material_name}</strong>
-                              <span style={{ marginLeft: 8, color: "#5b6660", fontSize: 12 }}>
-                                SO: {material.so_no}
-                              </span>
-                              <div style={{ marginTop: 2, fontSize: 12, color: "#4b5753" }}>
-                                Ordered: <strong>{material.ordered_qty}</strong> Qtl
-                                {" · "}
-                                Dispatched so far: <strong>{material.dispatched_qty}</strong> Qtl
-                                {" · "}
-                                Remaining: <strong>{material.remaining_qty}</strong> Qtl
-                              </div>
-                              {material.is_fully_loaded && (
-                                <span
-                                  style={{
-                                    display: "inline-block",
-                                    marginTop: 4,
-                                    padding: "1px 6px",
-                                    borderRadius: 10,
-                                    background: "#e3f1ee",
-                                    color: "#0b5f58",
-                                    fontSize: 11,
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  ✅ Completed
-                                </span>
-                              )}
-                              {!material.is_fully_loaded && material.dispatched_qty > 0 && (
-                                <span
-                                  style={{
-                                    display: "inline-block",
-                                    marginTop: 4,
-                                    padding: "1px 6px",
-                                    borderRadius: 10,
-                                    background: "#fef3c7",
-                                    color: "#92400e",
-                                    fontSize: 11,
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  🔶 Partially loaded
-                                </span>
-                              )}
-                              {!isSelectable && material.remaining_qty <= 0 && (
-                                <span style={{ marginLeft: 8, color: "#dc2626", fontSize: 12 }}>
-                                  ⚠️ No remaining quantity
-                                </span>
-                              )}
-                              {!isSelectable && ['dispatched', 'closed', 'cancelled'].includes(material.so_status) && (
-                                <span style={{ marginLeft: 8, color: "#dc2626", fontSize: 12 }}>
-                                  ⚠️ Order {material.so_status}
-                                </span>
-                              )}
-                            </div>
-                            {isSelectable && isSelected && (
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  value={materialBagSizes[material.id] ?? ""}
-                                  onChange={(e) => handleBagInputChange(material.id, "bagSize", e.target.value)}
-                                  placeholder="Bag size"
-                                  style={{
-                                    width: 80,
-                                    padding: "4px 6px",
-                                    border: "1px solid #d9d0bb",
-                                    borderRadius: 4,
-                                    fontSize: 13,
-                                  }}
-                                  required
-                                />
-                                <span style={{ fontSize: 12, color: "#5b6660" }}>kg x</span>
-                                <input
-                                  type="number"
-                                  step="1"
-                                  min="0"
-                                  value={materialBagCounts[material.id] ?? ""}
-                                  onChange={(e) => handleBagInputChange(material.id, "bags", e.target.value)}
-                                  placeholder="Bags"
-                                  style={{
-                                    width: 70,
-                                    padding: "4px 6px",
-                                    border: "1px solid #d9d0bb",
-                                    borderRadius: 4,
-                                    fontSize: 13,
-                                  }}
-                                  required
-                                />
-                                <span style={{ fontSize: 12, color: "#5b6660" }}>bags = {currentQty || 0} Qtl</span>
-                              </div>
-                            )}
-                          </div>
-                          {isSelectable && isSelected && (() => {
-                            const options = warehouseOptionsFor(material);
-                            const chosen = chosenWarehouse(material);
-                            const option = options.find((o) => String(o.warehouse_id) === chosen);
-                            const typedSize = Number(materialBagSizes[material.id] || 0);
-                            const pack = option?.packs.find((p) => p.bag_size == null || Math.abs(Number(p.bag_size) - typedSize) < 0.0005);
-                            return (
-                              <div style={{ marginTop: 6, marginLeft: 28, fontSize: 12 }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                                  <label style={{ color: "#4b5753", fontWeight: 600 }}>Load from warehouse</label>
-                                  <select
-                                    value={chosen}
-                                    onChange={(e) => setMaterialWarehouses((prev) => ({ ...prev, [material.id]: e.target.value }))}
-                                    required
-                                    style={{ padding: "4px 6px", border: "1px solid #d9d0bb", borderRadius: 4, fontSize: 13, minWidth: 180 }}
-                                  >
-                                    <option value="">Select warehouse…</option>
-                                    {options.map((o) => (
-                                      <option key={o.warehouse_id} value={o.warehouse_id}>
-                                        {o.warehouse_name}
-                                        {o.available_qtl != null ? ` — ${o.available_qtl} Qtl in stock` : ""}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                                {stockLoaded && options.length === 0 && (
-                                  <div style={{ color: "#dc2626", marginTop: 3 }}>
-                                    ⚠️ No stock of {material.material_name} is recorded in any warehouse.
-                                  </div>
-                                )}
-                                {stockLoaded && option && (
-                                  <div style={{ color: pack || !typedSize ? "#4b5753" : "#dc2626", marginTop: 3 }}>
-                                    In {option.warehouse_name}: {option.packs.map(packLine).join(" · ")}
-                                    {option.reserved_qtl > 0 && ` · ${option.reserved_qtl} Qtl reserved for pending production`}
-                                    {typedSize > 0 && !pack && ` — no ${typedSize} kg stock here`}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
-                          {isSelected && currentQty > 0 && (
-                            <div style={{ fontSize: 11, color: "#5b6660", marginTop: 2, marginLeft: 28 }}>
-                              {currentQty} Qtl loaded — {round3(material.remaining_qty - currentQty)} Qtl remaining after this truck
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                    
-                    {selectedItems.length > 0 && (
-                      <div style={{ marginTop: 8, padding: "6px 8px", background: "#e3f1ee", borderRadius: 4 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
-                          <strong>Selected: {selectedItems.length} material(s)</strong>
-                          <span>Total to load: {totalLoadedQty} Qtl</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedItems([]);
-                              setMaterialQuantities({});
-                              setMaterialBagSizes({});
-                              setMaterialBagCounts({});
-                              setMaterialWarehouses({});
-                            }}
-                            style={{
-                              padding: "2px 8px",
-                              fontSize: 12,
-                              background: "#dc2626",
-                              color: "white",
-                              border: "none",
-                              borderRadius: 4,
-                              cursor: "pointer",
-                            }}
-                          >
-                            Clear All
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    
-                    {!isAnyMaterialAvailable && availableMaterials.length > 0 && (
-                      <div style={{ marginTop: 8, color: "#dc2626", fontSize: 12 }}>
-                        ⚠️ No materials available for loading. All materials are either fully loaded or the order is closed/dispatched.
-                      </div>
-                    )}
-                    
-                    {isAnyMaterialAvailable && selectedItems.length === 0 && (
-                      <div style={{ marginTop: 8, color: "#b45309", fontSize: 12 }}>
-                        ⚠️ Please select at least one material to load
-                      </div>
-                    )}
-                  </>
-                )}
+            <div className="sf-field rm-full-row rm-loading-materials">
+              <div className="rm-loading-materials-head">
+                <h3>{editingId ? "Edit Materials in This Load" : "Materials to Load"}</h3>
+                {selectedItems.length > 0 && <button type="button" className="dt-btn" onClick={() => {
+                  setSelectedItems([]); setMaterialQuantities({}); setMaterialBagSizes({});
+                  setMaterialBagCounts({}); setMaterialWarehouses({});
+                }}>Clear All</button>}
               </div>
+              {loadingMaterials ? <p className="field-hint">Loading materials…</p> : !availableMaterials.length ? (
+                <p className="field-hint">No materials found for this gate entry.</p>
+              ) : <>
+                <div className="sf-field">
+                  <label htmlFor="loading-add-material">Add Material</label>
+                  <select id="loading-add-material" value="" disabled={!isAnyMaterialAvailable || !availableMaterials.some(m => !selectedItems.includes(m.id) && m.remaining_qty > 0 && (editingId || !["dispatched", "closed", "cancelled"].includes(m.so_status)))} onChange={e => {
+                    if (e.target.value) toggleItemSelection(e.target.value);
+                  }}>
+                    <option value="">Select material to load…</option>
+                    {availableMaterials.filter(m => !selectedItems.includes(m.id)).map(m => {
+                      const selectable = m.remaining_qty > 0 && (editingId || !["dispatched", "closed", "cancelled"].includes(m.so_status));
+                      return <option key={m.id} value={m.id} disabled={!selectable}>{m.material_name} — {m.so_no} — {m.remaining_qty} Qtl remaining{!selectable ? " (Unavailable)" : ""}</option>;
+                    })}
+                  </select>
+                  {!isAnyMaterialAvailable ? <p className="field-hint">No materials have remaining quantity or an open order.</p> :
+                    !selectedItems.length && <p className="field-hint">Choose the material, then enter its warehouse, bag size and number of bags.</p>}
+                </div>
+                {availableMaterials.filter(m => selectedItems.includes(m.id)).map(material => {
+                  const isSelectable = material.remaining_qty > 0 && (editingId || !["dispatched", "closed", "cancelled"].includes(material.so_status));
+                  const qty = materialQuantities[material.id] || 0;
+                  const options = warehouseOptionsFor(material);
+                  const chosen = chosenWarehouse(material);
+                  const option = options.find(o => String(o.warehouse_id) === chosen);
+                  const typedSize = Number(materialBagSizes[material.id] || 0);
+                  const pack = option?.packs.find(p => p.bag_size == null || Math.abs(Number(p.bag_size) - typedSize) < 0.0005);
+                  return <section className="rm-loading-material-card" key={material.id}>
+                    <div className="rm-loading-material-head">
+                      <div>
+                        <strong>{material.material_name}</strong>
+                        <span className="field-hint"> · {material.so_no}</span>
+                        <div className="field-hint">Ordered: {material.ordered_qty} Qtl · Dispatched: {material.dispatched_qty} Qtl · Remaining: <strong>{material.remaining_qty} Qtl</strong></div>
+                      </div>
+                      <button type="button" className="dt-btn dt-btn-danger" onClick={() => toggleItemSelection(material.id)}>Remove</button>
+                    </div>
+                    {!isSelectable ? <p className="field-hint" style={{color: "#b3261e"}}>This material is no longer available to load. Remove it to continue.</p> : <>
+                      <div className="rm-loading-material-grid">
+                        <div className="sf-field">
+                          <label htmlFor={`load-wh-${material.id}`}>Warehouse</label>
+                          <select id={`load-wh-${material.id}`} value={chosen} onChange={e => setMaterialWarehouses(prev => ({ ...prev, [material.id]: e.target.value }))} required>
+                            <option value="">Select warehouse…</option>
+                            {options.map(o => <option key={o.warehouse_id} value={o.warehouse_id}>{o.warehouse_name}{o.available_qtl != null ? ` — ${o.available_qtl} Qtl` : ""}</option>)}
+                          </select>
+                        </div>
+                        <div className="sf-field">
+                          <label htmlFor={`load-size-${material.id}`}>Bag Size (kg)</label>
+                          <input id={`load-size-${material.id}`} type="number" min="0" step="0.01" required placeholder="e.g. 50" value={materialBagSizes[material.id] ?? ""} onChange={e => handleBagInputChange(material.id, "bagSize", e.target.value)} />
+                        </div>
+                        <div className="sf-field">
+                          <label htmlFor={`load-bags-${material.id}`}>No. of Bags</label>
+                          <input id={`load-bags-${material.id}`} type="number" min="0" step="1" required placeholder="Enter bags" value={materialBagCounts[material.id] ?? ""} onChange={e => handleBagInputChange(material.id, "bags", e.target.value)} />
+                        </div>
+                        <div className="sf-field">
+                          <label>Loaded Qty (Qtl)</label>
+                          <div className="rm-loading-qty">{qty}</div>
+                        </div>
+                      </div>
+                      {stockLoaded && !options.length && <div className="rm-loading-stock" style={{ color: "#b3261e" }}>No stock of {material.material_name} is recorded in any warehouse.</div>}
+                      {stockLoaded && option && <div className="rm-loading-stock" style={{ color: pack || !typedSize ? undefined : "#b3261e" }}>
+                        <strong>Current stock:</strong> {option.packs.map(packLine).join(" · ")}
+                        {option.reserved_qtl > 0 && ` · ${option.reserved_qtl} Qtl reserved for pending production`}
+                        {typedSize > 0 && !pack && ` — no ${typedSize} kg stock here`}
+                      </div>}
+                      {qty > 0 && <p className="field-hint">{round3(material.remaining_qty - qty)} Qtl remaining after this truck</p>}
+                    </>}
+                  </section>;
+                })}
+              </>}
             </div>
           </>
         )}
@@ -1002,7 +823,7 @@ export default function LoadingPage() {
         title="Loading"
         steps={[
           "Only sales (outbound) gate entries that are checked in and 'waiting_loading' show up here — that happens right after the first weighment.",
-          "Select the gate entry, then choose which materials this truck is carrying.",
+          "Select the gate entry, then add the materials this truck is carrying from the dropdown.",
           "For each selected material choose the warehouse it is loaded from — the list shows what each warehouse holds. The loaded quantity is taken out of that warehouse's stock (oldest stock first), so Inventory, Warehouse / Stock and the reports always match what was loaded.",
           "Enter Bag Size (kg) and No. of Bags for each selected material, same as Unloading — the quantity is computed automatically. The bag size must be one the warehouse actually holds.",
           "Editing or deleting a loading puts its stock back into the warehouse. Loadings made before warehouses were recorded show 'Not recorded' — edit one to assign its warehouse.",

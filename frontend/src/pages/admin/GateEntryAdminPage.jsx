@@ -25,8 +25,9 @@ import "../gate/OperationalForms.css";
 // Sales) — everything downstream from there is untouched.
 
 const terminalSOStatuses = new Set(["closed", "cancelled", "canceled", "dispatched", "completed", "rejected"]);
-const eligibleSalesLine = (item) => !terminalSOStatuses.has(item.line_status || item.so_status) && Number(item.available_qty || 0) > 0;
-const eligibleSalesOrder = (so) => so.approval_status === "approved" && !terminalSOStatuses.has(so.order_status || so.so_status) && !terminalSOStatuses.has(so.so_status) && Array.isArray(so.items) && so.items.some(eligibleSalesLine);
+const pendingSalesLine = (item) => !terminalSOStatuses.has(item.line_status || item.so_status) && Number(item.remaining_qty ?? (Number(item.qty || 0) - Number(item.dispatched_qty || 0))) > 0;
+const eligibleSalesLine = (item) => pendingSalesLine(item) && Number(item.available_qty || 0) > 0;
+const eligibleSalesOrder = (so) => so.approval_status === "approved" && !terminalSOStatuses.has(so.order_status || so.so_status) && !terminalSOStatuses.has(so.so_status) && Array.isArray(so.items) && so.items.some(pendingSalesLine);
 
 const gateOrderLabel = (row) => {
   const items = Array.isArray(row.items) ? row.items : [row];
@@ -112,7 +113,7 @@ export default function GateEntryAdminPage() {
   useEffect(() => { refreshAvailability(); }, []);
   const salesOrderGroups = {rows:availabilityRows,loading:availabilityLoading,refetch:refreshAvailability};
   const pendingCustomerIds = new Set(salesOrderGroups.rows.filter(eligibleSalesOrder).map(so=>String(so.customer_id)));
-  const handleCustomerChange = (id) => { setForm(prev=>({...prev,customer_id:id,expected_qty:""})); setSelectedSOs([]); setSelectedSalesMaterials({}); setError(""); };
+  const handleCustomerChange = (id) => { setForm(prev=>({...prev,customer_id:id,expected_qty:""})); setSelectedSOs([]); setSelectedSalesMaterials({}); setError(""); refreshAvailability(); };
 
   const load = (status = statusFilter) => {
     setLoading(true);
@@ -429,8 +430,14 @@ export default function GateEntryAdminPage() {
     } finally {
       setFetchingSODetails(false);
     }
-    const selectableItems = soWithDetails.items.filter(eligibleSalesLine);
-    soWithDetails = { ...soWithDetails, items: selectableItems };
+    const pendingItems = soWithDetails.items.filter(pendingSalesLine);
+    const selectableItems = pendingItems.filter(eligibleSalesLine);
+    setAvailabilityRows(prev => prev.map(r => String(r.id) === String(soWithDetails.id) ? soWithDetails : r));
+    if (!selectableItems.length) {
+      setError(`Sales Order ${soWithDetails.so_no} is still open, but all outstanding quantities are reserved for other trucks. Complete those trips or release their reservations before attaching another truck.`);
+      return;
+    }
+    soWithDetails = { ...soWithDetails, items: pendingItems };
     setSelectedSOs((prev) => [...prev, soWithDetails]);
 
     setSelectedSalesMaterials((prev) => ({
@@ -882,8 +889,9 @@ export default function GateEntryAdminPage() {
                   <label>Sales Orders</label>
                   <EntitySelect
                     entity="sales_order_grouped"
-                    getOptionLabel={gateOrderLabel}
-                    filter={(so) => String(so.customer_id)===String(form.customer_id) && salesOrderGroups.rows.some(r=>String(r.id)===String(so.id)&&eligibleSalesOrder(r)) && !selectedSOs.some((selected) => String(selected.id) === String(so.id))}
+                    suppliedOptions={salesOrderGroups.rows}
+                    getOptionLabel={(so) => `${gateOrderLabel(so)}${so.items?.some(eligibleSalesLine) ? "" : " — Fully reserved (0 Qtl available)"}`}
+                    filter={(so) => String(so.customer_id)===String(form.customer_id) && eligibleSalesOrder(so) && !selectedSOs.some((selected) => String(selected.id) === String(so.id))}
                     label="Add Sales Order"
                     value=""
                     onChange={handleAddSalesOrder}
